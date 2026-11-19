@@ -1,76 +1,571 @@
-import { Link } from "react-router-dom"
+import { useState, useEffect } from "react"
+import {
+  Mic,
+  Play,
+  Pause,
+  Plus,
+  Search,
+  BookOpen,
+  Sparkles,
+  ArrowRight,
+  Clock,
+  Layers,
+  HelpCircle,
+  FileText,
+  Trash2,
+  Filter,
+  CheckCircle2,
+  Calendar,
+  User,
+  Volume2,
+  ChevronRight,
+  Radio,
+  Share2,
+  RotateCcw
+} from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
-import reactLogo from "@/assets/react.svg"
-import viteLogo from "@/assets/vite.svg"
-import heroIllustration from "@/assets/hero-illustration.svg"
-import { ArrowRight } from "lucide-react"
+import { INITIAL_LESSONS } from "@/data/mockLessons"
+import RecordLessonModal from "@/components/lessons/RecordLessonModal"
+import LessonViewerModal from "@/components/lessons/LessonViewerModal"
+import NoteFormatsShowcase from "@/components/lessons/NoteFormatsShowcase"
+
+const SUBJECT_FILTERS = [
+  "All",
+  "Computer Science",
+  "Economics",
+  "Biology",
+  "History"
+]
 
 export default function LandingPage() {
+  const [lessons, setLessons] = useState(() => {
+    try {
+      const saved = localStorage.getItem("lectura_lessons_v1")
+      if (saved) return JSON.parse(saved)
+    } catch (e) {
+      console.error("Failed to load lessons from localStorage", e)
+    }
+    return INITIAL_LESSONS
+  })
+
+  // Modal states
+  const [isRecordModalOpen, setIsRecordModalOpen] = useState(false)
+  const [selectedLessonForViewer, setSelectedLessonForViewer] = useState(null)
+
+  // Filters & Search
+  const [searchQuery, setSearchQuery] = useState("")
+  const [selectedSubject, setSelectedSubject] = useState("All")
+
+  // Audio preview playing card ID
+  const [playingLessonId, setPlayingLessonId] = useState(null)
+
+  // Listen for global navbar event 'open-recorder'
+  useEffect(() => {
+    const handleOpen = () => setIsRecordModalOpen(true)
+    window.addEventListener("open-recorder", handleOpen)
+    return () => window.removeEventListener("open-recorder", handleOpen)
+  }, [])
+
+  // Sync to localStorage
+  const updateLessons = (newLessons) => {
+    setLessons(newLessons)
+    try {
+      localStorage.setItem("lectura_lessons_v1", JSON.stringify(newLessons))
+    } catch (e) {
+      console.error("Failed to save to localStorage", e)
+    }
+  }
+
+  const handleLessonCreated = (newLesson) => {
+    const updated = [newLesson, ...lessons]
+    updateLessons(updated)
+    // Open in viewer after short delay
+    setTimeout(() => {
+      setSelectedLessonForViewer(newLesson)
+    }, 600)
+  }
+
+  const handleDeleteLesson = (id, e) => {
+    e.stopPropagation()
+    if (confirm("Are you sure you want to remove this recorded lesson?")) {
+      const updated = lessons.filter(l => l.id !== id)
+      updateLessons(updated)
+      if (selectedLessonForViewer?.id === id) {
+        setSelectedLessonForViewer(null)
+      }
+    }
+  }
+
+  const handleResetDemoData = () => {
+    updateLessons(INITIAL_LESSONS)
+  }
+
+  // Filtered lessons
+  const filteredLessons = lessons.filter((lesson) => {
+    const matchesSubject =
+      selectedSubject === "All" ||
+      lesson.subject.toLowerCase().includes(selectedSubject.toLowerCase())
+
+    const query = searchQuery.toLowerCase().trim()
+    const matchesQuery =
+      !query ||
+      lesson.title.toLowerCase().includes(query) ||
+      lesson.subject.toLowerCase().includes(query) ||
+      (lesson.professor && lesson.professor.toLowerCase().includes(query)) ||
+      (lesson.summary?.headline && lesson.summary.headline.toLowerCase().includes(query))
+
+    return matchesSubject && matchesQuery
+  })
+
+  const togglePlayAudioPreview = (lessonId, e) => {
+    e.stopPropagation()
+    setPlayingLessonId(prev => (prev === lessonId ? null : lessonId))
+  }
+
   return (
-    <div className="w-full max-w-xl flex flex-col gap-6">
-      <div className="text-center flex flex-col items-center gap-3">
-        <div className="flex items-center justify-center gap-4">
-          <a
-            href="https://vite.dev"
-            target="_blank"
-            rel="noreferrer"
-            className="transition-transform hover:scale-110"
-          >
-            <img src={viteLogo} className="h-10 w-10" alt="Vite logo" />
-          </a>
-          <span className="text-xl text-muted-foreground font-light">+</span>
-          <a
-            href="https://react.dev"
-            target="_blank"
-            rel="noreferrer"
-            className="transition-transform hover:scale-110"
-          >
-            <img
-              src={reactLogo}
-              className="h-10 w-10 animate-spin [animation-duration:12s]"
-              alt="React logo"
-            />
-          </a>
+    <div className="w-full flex flex-col items-center">
+      {/* ===================== HERO SECTION ===================== */}
+      <section className="w-full relative overflow-hidden bg-gradient-to-b from-indigo-50/50 via-background to-background dark:from-indigo-950/20 dark:via-background dark:to-background border-b border-border/50 py-16 sm:py-24">
+        {/* Subtle background glow */}
+        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-full max-w-7xl h-96 bg-gradient-to-tr from-indigo-500/10 via-violet-500/10 to-transparent blur-3xl pointer-events-none" />
+
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 relative z-10 text-center space-y-8">
+          {/* Tagline Badge */}
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-indigo-200 dark:border-indigo-800/80 bg-indigo-50/80 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-xs font-semibold shadow-xs">
+            <span className="flex h-2 w-2 rounded-full bg-indigo-600 animate-pulse" />
+            <span>AI-Powered Lesson Recorder & Note Generator</span>
+          </div>
+
+          {/* Main Headline */}
+          <div className="max-w-4xl mx-auto space-y-4">
+            <h1 className="text-4xl sm:text-6xl font-extrabold tracking-tight text-foreground leading-[1.12]">
+              Record Any Lesson.{" "}
+              <span className="text-transparent bg-clip-text bg-gradient-to-r from-indigo-600 via-violet-600 to-sky-600">
+                Get Any Type of Notes You Like.
+              </span>
+            </h1>
+            <p className="text-base sm:text-xl text-muted-foreground max-w-2xl mx-auto font-normal leading-relaxed">
+              Capture in-person classes, online webinars, or uploaded recordings. In seconds, our AI summarizes key takeaways and crafts Cornell notes, interactive flashcards, or practice quizzes.
+            </p>
+          </div>
+
+          {/* Call-to-action buttons */}
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-4 pt-2">
+            <Button
+              size="lg"
+              onClick={() => setIsRecordModalOpen(true)}
+              className="gap-2.5 h-12 px-6 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-700 hover:to-rose-700 text-white font-semibold shadow-lg shadow-rose-500/25 transition-all hover:scale-105 active:scale-95 text-sm sm:text-base"
+            >
+              <span className="relative flex h-3 w-3">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-3 w-3 bg-white"></span>
+              </span>
+              <Mic className="h-4 w-4" />
+              <span>Start Recording New Lesson</span>
+            </Button>
+
+            <Button
+              asChild
+              variant="outline"
+              size="lg"
+              className="gap-2 h-12 px-6 rounded-xl text-sm sm:text-base border-border hover:bg-muted font-medium"
+            >
+              <a href="#lessons">
+                <BookOpen className="h-4 w-4 text-indigo-600" />
+                <span>Browse Recorded Lessons ({lessons.length})</span>
+              </a>
+            </Button>
+          </div>
+
+          {/* Value Props Pills */}
+          <div className="pt-6 grid grid-cols-2 sm:grid-cols-4 gap-3 max-w-3xl mx-auto text-left">
+            <div className="p-3.5 rounded-xl border border-border/80 bg-card/60 backdrop-blur-xs flex items-center gap-3">
+              <div className="h-8 w-8 rounded-lg bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300 flex items-center justify-center shrink-0">
+                <Mic className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-foreground">Live Recording</div>
+                <div className="text-[11px] text-muted-foreground truncate">Mic, Zoom, or audio file</div>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl border border-border/80 bg-card/60 backdrop-blur-xs flex items-center gap-3">
+              <div className="h-8 w-8 rounded-lg bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300 flex items-center justify-center shrink-0">
+                <Sparkles className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-foreground">AI Summaries</div>
+                <div className="text-[11px] text-muted-foreground truncate">Instant executive digest</div>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl border border-border/80 bg-card/60 backdrop-blur-xs flex items-center gap-3">
+              <div className="h-8 w-8 rounded-lg bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300 flex items-center justify-center shrink-0">
+                <Layers className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-foreground">Any Note Format</div>
+                <div className="text-[11px] text-muted-foreground truncate">Cornell, flashcards, quiz</div>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl border border-border/80 bg-card/60 backdrop-blur-xs flex items-center gap-3">
+              <div className="h-8 w-8 rounded-lg bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 flex items-center justify-center shrink-0">
+                <CheckCircle2 className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-foreground">Exam Readiness</div>
+                <div className="text-[11px] text-muted-foreground truncate">Mastery tracking & tests</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ===================== PREVIOUS RECORDED LESSONS ===================== */}
+      <section id="lessons" className="w-full py-16 sm:py-20 max-w-7xl mx-auto px-4 sm:px-6 space-y-8">
+        {/* Section Header */}
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-border/60 pb-6">
+          <div>
+            <div className="flex items-center gap-2 mb-1.5">
+              <Badge variant="secondary" className="text-xs font-semibold bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
+                Your Lecture Library
+              </Badge>
+              <span className="text-xs text-muted-foreground">
+                {lessons.length} {lessons.length === 1 ? "lesson" : "lessons"} saved
+              </span>
+            </div>
+            <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-foreground">
+              Previous Recorded Lessons
+            </h2>
+            <p className="text-sm text-muted-foreground mt-1">
+              Select any lesson below to view AI summaries, Cornell notes, interactive flashcard decks, and quizzes.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <Button
+              onClick={() => setIsRecordModalOpen(true)}
+              className="gap-2 bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-700 hover:to-rose-700 text-white shadow-sm shadow-rose-500/20"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Record New Lesson</span>
+            </Button>
+
+            {lessons.length < INITIAL_LESSONS.length && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleResetDemoData}
+                className="gap-1 text-xs"
+                title="Restore all demo lectures"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Restore Demos</span>
+              </Button>
+            )}
+          </div>
         </div>
 
-        <Badge variant="secondary">
-          shadcn/ui + Tailwind v4 + React 19
-        </Badge>
+        {/* Filter & Search Bar */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-card p-3 rounded-2xl border border-border shadow-xs">
+          {/* Search Input */}
+          <div className="relative flex-1">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+            <Input
+              type="text"
+              placeholder="Search lessons by title, concept, or professor..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="pl-9 h-9 border-0 bg-muted/40 focus-visible:ring-1"
+            />
+          </div>
 
-        <h1 className="text-3xl sm:text-4xl font-bold tracking-tight">
-          React + Vite + shadcn
-        </h1>
-        <p className="text-sm text-muted-foreground">
-          Official recommended modern scaffold with Vite, React 19, and Tailwind CSS.
-        </p>
-      </div>
+          {/* Subject Pills */}
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1 sm:pt-0">
+            {SUBJECT_FILTERS.map((subj) => (
+              <button
+                key={subj}
+                onClick={() => setSelectedSubject(subj)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+                  selectedSubject === subj
+                    ? "bg-indigo-600 text-white"
+                    : "bg-muted/40 text-muted-foreground hover:text-foreground hover:bg-muted"
+                }`}
+              >
+                {subj}
+              </button>
+            ))}
+          </div>
+        </div>
 
-      {/* Hero Illustration from src/assets/ */}
-      <div className="overflow-hidden rounded-xl border border-border bg-card/60 shadow-sm p-2">
-        <img
-          src={heroIllustration}
-          alt="Developer Project Scaffold"
-          className="w-full h-auto rounded-lg object-cover"
-        />
-      </div>
+        {/* Lessons Cards Grid */}
+        {filteredLessons.length > 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 gap-5">
+            {filteredLessons.map((lesson) => {
+              const isPlaying = playingLessonId === lesson.id
 
-      {/* Primary Action */}
-      <div className="flex justify-center pt-2">
-        <Button asChild size="lg" className="gap-2 shadow-sm bg-green-800 text-white hover:bg-green-900">
-          <Link to="/app/dashboard">
-            <span>Open App</span>
-            <ArrowRight className="h-4 w-4" />
-          </Link>
-        </Button>
-      </div>
+              return (
+                <div
+                  key={lesson.id}
+                  onClick={() => setSelectedLessonForViewer(lesson)}
+                  className="group relative rounded-2xl border border-border bg-card p-6 shadow-xs hover:shadow-lg hover:border-indigo-500/50 transition-all duration-200 cursor-pointer flex flex-col justify-between"
+                >
+                  <div className="space-y-4">
+                    {/* Top Row: Subject & Meta */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Badge
+                          variant="secondary"
+                          className="font-semibold text-xs bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300"
+                        >
+                          {lesson.subject}
+                        </Badge>
+                        <span className="text-xs text-muted-foreground flex items-center gap-1">
+                          <Clock className="h-3 w-3" />
+                          {lesson.duration}
+                        </span>
+                      </div>
 
-      <footer className="text-center text-xs text-muted-foreground">
-        Ready for more shadcn components:{" "}
-        <code className="bg-muted px-1.5 py-0.5 rounded text-foreground font-mono">
-          npx shadcn add &lt;component&gt;
-        </code>
-      </footer>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs text-muted-foreground flex items-center gap-1">
+                          <Calendar className="h-3 w-3" />
+                          {lesson.date}
+                        </span>
+                        <button
+                          onClick={(e) => handleDeleteLesson(lesson.id, e)}
+                          title="Delete lesson"
+                          className="opacity-0 group-hover:opacity-100 p-1 text-muted-foreground hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950 rounded transition-all"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Lesson Title */}
+                    <div>
+                      <h3 className="text-lg font-bold text-foreground group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+                        {lesson.title}
+                      </h3>
+                      {lesson.professor && (
+                        <p className="text-xs text-muted-foreground flex items-center gap-1 mt-1">
+                          <User className="h-3 w-3" />
+                          {lesson.professor}
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Audio Player Bar Simulation */}
+                    <div
+                      onClick={(e) => togglePlayAudioPreview(lesson.id, e)}
+                      className={`p-2.5 rounded-xl border flex items-center gap-3 transition-colors ${
+                        isPlaying
+                          ? "border-indigo-500 bg-indigo-50/50 dark:bg-indigo-950/30"
+                          : "border-border/60 bg-muted/20 hover:bg-muted/40"
+                      }`}
+                    >
+                      <button className="h-7 w-7 rounded-full bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                        {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 ml-0.5" />}
+                      </button>
+
+                      {/* Animated audio bars */}
+                      <div className="flex-1 flex items-center gap-1 h-5 overflow-hidden">
+                        {Array.from({ length: 22 }).map((_, barIdx) => {
+                          const heights = [12, 18, 8, 20, 14, 10, 22, 16, 9, 15, 18, 12, 21, 14, 8, 19, 11, 17, 13, 20, 10, 15]
+                          const h = isPlaying ? heights[barIdx % heights.length] : 6
+                          return (
+                            <span
+                              key={barIdx}
+                              style={{ height: `${h}px` }}
+                              className={`w-1 rounded-full transition-all duration-200 ${
+                                isPlaying ? "bg-indigo-600" : "bg-muted-foreground/30"
+                              }`}
+                            />
+                          )
+                        })}
+                      </div>
+
+                      <span className="text-[11px] font-mono text-muted-foreground shrink-0">
+                        {isPlaying ? "Playing preview" : lesson.duration}
+                      </span>
+                    </div>
+
+                    {/* AI Summary Excerpt */}
+                    <div className="p-3 rounded-xl bg-muted/20 border border-border/50 text-xs text-foreground/80 leading-relaxed">
+                      <span className="font-semibold text-indigo-600 dark:text-indigo-400 block mb-0.5 flex items-center gap-1">
+                        <Sparkles className="h-3 w-3" />
+                        AI Summary:
+                      </span>
+                      {lesson.summary?.headline}
+                    </div>
+                  </div>
+
+                  {/* Bottom Row: Note types ready & CTA */}
+                  <div className="pt-4 mt-4 border-t border-border/60 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Notes:</span>
+                      <span className="text-[11px] px-2 py-0.5 rounded-md bg-muted text-foreground font-medium flex items-center gap-1">
+                        <BookOpen className="h-3 w-3 text-indigo-500" /> Cornell
+                      </span>
+                      <span className="text-[11px] px-2 py-0.5 rounded-md bg-muted text-foreground font-medium flex items-center gap-1">
+                        <Layers className="h-3 w-3 text-violet-500" /> {lesson.flashcards.length} Flashcards
+                      </span>
+                      <span className="text-[11px] px-2 py-0.5 rounded-md bg-muted text-foreground font-medium flex items-center gap-1">
+                        <HelpCircle className="h-3 w-3 text-sky-500" /> {lesson.quiz.length} Qs Quiz
+                      </span>
+                    </div>
+
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 hover:bg-indigo-50 dark:hover:bg-indigo-950 gap-1 text-xs font-semibold p-0 h-auto"
+                    >
+                      <span>Study Notes</span>
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        ) : (
+          <div className="p-12 text-center rounded-2xl border border-dashed border-border bg-card space-y-4">
+            <div className="h-12 w-12 rounded-full bg-muted flex items-center justify-center mx-auto text-muted-foreground">
+              <Search className="h-6 w-6" />
+            </div>
+            <div>
+              <h3 className="font-bold text-base text-foreground">No lessons found</h3>
+              <p className="text-xs text-muted-foreground mt-1">
+                {searchQuery ? `No results matching "${searchQuery}"` : "You haven't recorded any lessons in this category yet."}
+              </p>
+            </div>
+            <div className="flex items-center justify-center gap-3">
+              {searchQuery && (
+                <Button variant="outline" size="sm" onClick={() => setSearchQuery("")}>
+                  Clear Search
+                </Button>
+              )}
+              <Button
+                size="sm"
+                onClick={() => setIsRecordModalOpen(true)}
+                className="bg-indigo-600 hover:bg-indigo-700 text-white gap-1.5"
+              >
+                <Mic className="h-4 w-4" />
+                <span>Record New Lesson</span>
+              </Button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* ===================== ANY TYPE OF NOTES SHOWCASE ===================== */}
+      <NoteFormatsShowcase />
+
+      {/* ===================== HOW IT WORKS SECTION ===================== */}
+      <section id="how-it-works" className="w-full py-16 sm:py-24 border-t border-border/60 bg-background">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-12">
+          <div className="text-center max-w-2xl mx-auto space-y-3">
+            <Badge variant="outline" className="text-xs font-semibold uppercase tracking-wider">
+              3 Simple Steps
+            </Badge>
+            <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-foreground">
+              How Lectura AI Works
+            </h2>
+            <p className="text-muted-foreground text-sm sm:text-base">
+              From noisy lecture hall to pristine Cornell notes and flashcards in under two minutes.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-8 relative">
+            {/* Step 1 */}
+            <div className="p-6 rounded-2xl border border-border bg-card shadow-xs space-y-4 relative">
+              <div className="h-12 w-12 rounded-xl bg-red-100 text-red-600 dark:bg-red-950 dark:text-red-300 flex items-center justify-center font-bold text-lg">
+                1
+              </div>
+              <h3 className="font-bold text-lg text-foreground">Record or Upload</h3>
+              <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
+                Hit record using your device microphone during in-person classes, capture live audio from Zoom/Meet lectures, or upload existing audio/video files.
+              </p>
+              <div className="pt-2 text-xs font-semibold text-indigo-600 dark:text-indigo-400 flex items-center gap-1">
+                <span>Mic • Browser Tab • MP3 / WAV</span>
+              </div>
+            </div>
+
+            {/* Step 2 */}
+            <div className="p-6 rounded-2xl border border-border bg-card shadow-xs space-y-4 relative">
+              <div className="h-12 w-12 rounded-xl bg-indigo-100 text-indigo-600 dark:bg-indigo-950 dark:text-indigo-300 flex items-center justify-center font-bold text-lg">
+                2
+              </div>
+              <h3 className="font-bold text-lg text-foreground">AI Whisper Comprehension</h3>
+              <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
+                Whisper AI transcribes speech with speaker diarization, removes filler words, and extracts key formulas, technical definitions, and exam topics.
+              </p>
+              <div className="pt-2 text-xs font-semibold text-indigo-600 dark:text-indigo-400 flex items-center gap-1">
+                <span>99.4% Transcription Accuracy</span>
+              </div>
+            </div>
+
+            {/* Step 3 */}
+            <div className="p-6 rounded-2xl border border-border bg-card shadow-xs space-y-4 relative">
+              <div className="h-12 w-12 rounded-xl bg-emerald-100 text-emerald-600 dark:bg-emerald-950 dark:text-emerald-300 flex items-center justify-center font-bold text-lg">
+                3
+              </div>
+              <h3 className="font-bold text-lg text-foreground">Choose Any Note Type & Master</h3>
+              <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
+                Study in your preferred learning style: Cornell notes, active-recall flashcards, interactive practice tests, or executive summaries. Export to Notion or Markdown anytime.
+              </p>
+              <div className="pt-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                <span>Export to Notion, PDF, Markdown</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ===================== BOTTOM CTA BANNER ===================== */}
+      <section className="w-full py-16 sm:py-20 border-t border-border/60 bg-gradient-to-b from-indigo-500/5 via-violet-500/10 to-transparent">
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 text-center space-y-6">
+          <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-foreground">
+            Ready to Ace Your Next Exam?
+          </h2>
+          <p className="text-sm sm:text-base text-muted-foreground max-w-xl mx-auto">
+            Join students and lifelong learners who transform hours of lecture recordings into effortless, high-retention notes.
+          </p>
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
+            <Button
+              size="lg"
+              onClick={() => setIsRecordModalOpen(true)}
+              className="gap-2.5 h-12 px-7 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-700 hover:to-rose-700 text-white font-semibold shadow-lg shadow-rose-500/25"
+            >
+              <Mic className="h-4 w-4" />
+              <span>Record a Lesson Now — It&apos;s Free</span>
+            </Button>
+            <Button
+              asChild
+              variant="outline"
+              size="lg"
+              className="gap-2 h-12 px-6 rounded-xl text-sm font-medium"
+            >
+              <a href="#lessons">View Sample Notes</a>
+            </Button>
+          </div>
+        </div>
+      </section>
+
+      {/* ===================== MODALS ===================== */}
+      <RecordLessonModal
+        isOpen={isRecordModalOpen}
+        onClose={() => setIsRecordModalOpen(false)}
+        onLessonCreated={handleLessonCreated}
+      />
+
+      <LessonViewerModal
+        lesson={selectedLessonForViewer}
+        isOpen={!!selectedLessonForViewer}
+        onClose={() => setSelectedLessonForViewer(null)}
+      />
     </div>
   )
 }
