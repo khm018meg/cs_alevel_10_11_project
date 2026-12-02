@@ -10,12 +10,13 @@ import {
   AlertCircle,
   Loader2,
   FileAudio,
-  X
+  X,
+  RotateCcw
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import AudioPlayer from "@/components/lessons/AudioPlayer"
-import { saveAudio, formatDuration } from "@/lib/audioStore"
+import { createLesson, deleteLesson, uploadLessonAudio, formatDuration } from "@/lib/lessonsApi"
 
 const SUBJECTS = [
   "Computer Science",
@@ -81,7 +82,7 @@ function friendlyError(err, source) {
 }
 
 export default function RecordLessonModal({ isOpen, onClose, onLessonCreated }) {
-  const [step, setStep] = useState("setup") // 'setup' | 'recording' | 'saving' | 'done'
+  const [step, setStep] = useState("setup") // 'setup' | 'recording' | 'saving' | 'failed' | 'done'
   const [title, setTitle] = useState("")
   const [subject, setSubject] = useState("Computer Science")
   const [professor, setProfessor] = useState("")
@@ -97,7 +98,9 @@ export default function RecordLessonModal({ isOpen, onClose, onLessonCreated }) 
   const [elapsedMs, setElapsedMs] = useState(0)
   const [levels, setLevels] = useState(FLAT_BARS)
 
-  // Result
+  // Saving / result
+  const [uploadProgress, setUploadProgress] = useState(0)
+  const [failedUpload, setFailedUpload] = useState(null) // { blob, seconds } kept so nothing is lost
   const [savedLesson, setSavedLesson] = useState(null)
   const [savedBlob, setSavedBlob] = useState(null)
 
@@ -137,6 +140,8 @@ export default function RecordLessonModal({ isOpen, onClose, onLessonCreated }) 
     setIsPaused(false)
     setElapsedMs(0)
     setLevels(FLAT_BARS)
+    setUploadProgress(0)
+    setFailedUpload(null)
     setSavedLesson(null)
     setSavedBlob(null)
   }
@@ -158,56 +163,54 @@ export default function RecordLessonModal({ isOpen, onClose, onLessonCreated }) 
       releaseDevices()
     }
     if (step === "saving") return // wait until saving finishes
+    if (step === "failed" && !confirm("This recording hasn't been saved. Close and lose it? (You can download it first.)")) return
     resetState()
     onClose()
   }
 
-  // Saves the audio in the browser database and the lesson details in the library.
+  // Saves the lesson to the backend: first its details, then the recording file.
   const saveLesson = async (blob, seconds) => {
     if (!blob || blob.size === 0) {
       setError("Nothing was recorded. Check that the right microphone is selected and try again.")
       setStep("setup")
       return
     }
+    setError(null)
+    setUploadProgress(0)
     setStep("saving")
-    const id = `lesson-${now()}`
-    try {
-      await saveAudio(id, blob)
-    } catch (err) {
-      console.error("Failed to save recording", err)
-      setError("The recording couldn't be saved. Your browser storage may be full.")
-      setStep("setup")
-      return
-    }
 
     const lessonTitle =
       title.trim() ||
       `Lecture Recording - ${new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
 
-    const lesson = {
-      id,
-      title: lessonTitle,
-      subject,
-      subjectColor: subjectColorFor(subject),
-      professor: professor.trim() || null,
-      date: new Date().toISOString().split("T")[0],
-      durationSeconds: Math.round(seconds),
-      duration: formatDuration(seconds),
-      durationMinutes: Math.round(seconds / 60),
-      audioId: id,
-      audioType: blob.type,
-      // No AI notes yet: these get filled in once real transcription is added.
-      summary: null,
-      cornellNotes: null,
-      flashcards: [],
-      quiz: [],
-      transcript: []
-    }
+    let created = null
+    try {
+      created = await createLesson({
+        title: lessonTitle,
+        subject,
+        subjectColor: subjectColorFor(subject),
+        professor: professor.trim() || null,
+        date: new Date().toISOString().split("T")[0],
+        durationSeconds: Math.round(seconds),
+        duration: formatDuration(seconds),
+        durationMinutes: Math.round(seconds / 60),
+        // No AI notes yet: these get filled in once real transcription is added.
+      })
+      const lesson = await uploadLessonAudio(created.id, blob, setUploadProgress)
 
-    onLessonCreated(lesson)
-    setSavedLesson(lesson)
-    setSavedBlob(blob)
-    setStep("done")
+      onLessonCreated(lesson)
+      setSavedLesson(lesson)
+      setSavedBlob(blob)
+      setFailedUpload(null)
+      setStep("done")
+    } catch (err) {
+      console.error("Failed to save lesson", err)
+      // Don't leave a lesson without its recording behind
+      if (created) deleteLesson(created.id).catch(() => {})
+      setFailedUpload({ blob, seconds })
+      setError(err.message || "The recording couldn't be saved.")
+      setStep("failed")
+    }
   }
 
   // Draws the live level meter from the real audio coming in.
@@ -373,12 +376,14 @@ export default function RecordLessonModal({ isOpen, onClose, onLessonCreated }) 
                 {step === "setup" && "Record a New Lesson"}
                 {step === "recording" && (isPaused ? "Recording Paused" : "Recording…")}
                 {step === "saving" && "Saving Your Recording…"}
+                {step === "failed" && "Recording Not Saved Yet"}
                 {step === "done" && "Lesson Saved"}
               </h2>
               <p className="text-xs text-muted-foreground">
                 {step === "setup" && "Choose where the audio comes from and name your lesson."}
                 {step === "recording" && "Keep this tab open until you press Stop & Save."}
-                {step === "saving" && "This only takes a moment."}
+                {step === "saving" && "Uploading to your account. Keep this tab open."}
+                {step === "failed" && "Your audio is still here. Try again or download it."}
                 {step === "done" && "Your recording is in your lesson library."}
               </p>
             </div>
@@ -576,7 +581,42 @@ export default function RecordLessonModal({ isOpen, onClose, onLessonCreated }) 
           {step === "saving" && (
             <div className="flex flex-col items-center justify-center py-12 space-y-4 text-center">
               <Loader2 className="h-10 w-10 text-indigo-600 animate-spin" />
-              <p className="text-sm text-muted-foreground">Saving your recording…</p>
+              <div className="w-full max-w-xs space-y-1.5">
+                <div className="h-2 bg-muted rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-violet-600 to-sky-500 rounded-full transition-all duration-200"
+                    style={{ width: `${Math.round(uploadProgress * 100)}%` }}
+                  />
+                </div>
+                <p className="text-sm text-muted-foreground">
+                  {uploadProgress < 1 ? `Uploading… ${Math.round(uploadProgress * 100)}%` : "Finishing up…"}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 3b: UPLOAD FAILED (the recording is kept in memory) */}
+          {step === "failed" && failedUpload && (
+            <div className="space-y-5">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">
+                  Your recording ({formatDuration(failedUpload.seconds)})
+                </p>
+                <AudioPlayer blob={failedUpload.blob} title={title.trim() || "lesson-recording"} />
+                <p className="text-xs text-muted-foreground mt-2">
+                  Use the download button to keep a copy on your computer, just in case.
+                </p>
+              </div>
+              <div className="flex justify-end gap-2.5">
+                <Button variant="outline" onClick={handleModalClose}>Discard</Button>
+                <Button
+                  onClick={() => saveLesson(failedUpload.blob, failedUpload.seconds)}
+                  className="gap-2 bg-indigo-600 hover:bg-indigo-700 text-white"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  Try Again
+                </Button>
+              </div>
             </div>
           )}
 
@@ -601,7 +641,7 @@ export default function RecordLessonModal({ isOpen, onClose, onLessonCreated }) 
               </div>
 
               <p className="text-xs text-muted-foreground">
-                Recordings are saved in this browser on this computer. AI notes will appear here once transcription is added.
+                Saved to your account, so you can play it from any browser after logging in. AI notes will appear here once transcription is added.
               </p>
 
               <div className="flex justify-end gap-2.5">

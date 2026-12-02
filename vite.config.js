@@ -17,4 +17,11 @@ export default defineConfig({
       "@": path.resolve(__dirname, "./src"),
     },
   },
+  // While developing, send every request that starts with /api to the
+  // FastAPI backend on port 8000 (so the frontend can just call "/api/...").
+  server: {
+    proxy: {
+      "/api": "http://127.0.0.1:8000",
+    },
+  },
 })

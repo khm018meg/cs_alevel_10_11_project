@@ -157,8 +157,8 @@ export default function LessonViewerModal({ lesson, isOpen, onClose }) {
           </div>
 
           {/* Audio Player */}
-          {lesson.audioId ? (
-            <AudioPlayer audioId={lesson.audioId} title={lesson.title} />
+          {lesson.hasAudio ? (
+            <AudioPlayer lessonId={lesson.id} title={lesson.title} />
           ) : (
             <p className="text-xs text-muted-foreground">No recording saved for this lesson.</p>
           )}

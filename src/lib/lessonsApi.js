@@ -1,0 +1,29 @@
+// Everything the frontend does with lessons goes through these functions.
+// Lessons and recordings are stored by the backend, per logged-in user.
+import { apiFetch, apiFetchBlob, apiUpload } from "@/lib/api"
+
+const EXTENSIONS = { "audio/webm": "webm", "audio/mp4": "m4a", "audio/ogg": "ogg", "audio/mpeg": "mp3", "audio/wav": "wav" }
+
+export const listLessons = () => apiFetch("/lessons")
+
+export const createLesson = (lesson) => apiFetch("/lessons", { method: "POST", body: lesson })
+
+export const deleteLesson = (id) => apiFetch(`/lessons/${id}`, { method: "DELETE" })
+
+/** Uploads the recording for a lesson. onProgress gets 0..1. Returns the updated lesson. */
+export function uploadLessonAudio(id, blob, onProgress) {
+  const ext = EXTENSIONS[(blob.type || "").split(";")[0]] || "webm"
+  return apiUpload(`/lessons/${id}/audio`, blob, { fileName: `recording.${ext}`, onProgress })
+}
+
+/** Downloads a lesson's recording as a Blob. */
+export const getLessonAudio = (id) => apiFetchBlob(`/lessons/${id}/audio`)
+
+/** Turns seconds into "4:05" or "1:02:09". */
+export function formatDuration(totalSeconds) {
+  const s = Math.max(0, Math.round(totalSeconds || 0))
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  const sec = String(s % 60).padStart(2, "0")
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`
+}

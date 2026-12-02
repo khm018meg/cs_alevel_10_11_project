@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from "react"
 import { Download, Loader2, AlertCircle } from "lucide-react"
-import { getAudio } from "@/lib/audioStore"
+import { getLessonAudio } from "@/lib/lessonsApi"
 
 const EXTENSIONS = { "audio/webm": "webm", "audio/mp4": "m4a", "audio/ogg": "ogg", "audio/mpeg": "mp3", "audio/wav": "wav" }
 
 /**
  * Plays a lesson recording.
- * Pass either `blob` (audio you already have) or `audioId` (loads it from the browser database).
+ * Pass either `blob` (audio you already have) or `lessonId` (downloads it from the backend).
  */
-export default function AudioPlayer({ audioId, blob, title = "lesson", autoPlay = false, className = "" }) {
+export default function AudioPlayer({ lessonId, blob, title = "lesson", autoPlay = false, className = "" }) {
   const [state, setState] = useState({ url: null, type: "", error: null })
   const audioRef = useRef(null)
 
@@ -19,17 +19,23 @@ export default function AudioPlayer({ audioId, blob, title = "lesson", autoPlay 
 
     const load = async () => {
       try {
-        const audio = blob || (audioId ? await getAudio(audioId) : null)
+        const audio = blob || (lessonId != null ? await getLessonAudio(lessonId) : null)
         if (cancelled) return
         if (!audio) {
-          setState({ url: null, type: "", error: "This recording couldn't be found in this browser." })
+          setState({ url: null, type: "", error: "This lesson has no recording." })
           return
         }
         url = URL.createObjectURL(audio)
         setState({ url, type: audio.type, error: null })
       } catch (err) {
         console.error("Failed to load recording", err)
-        if (!cancelled) setState({ url: null, type: "", error: "This recording couldn't be loaded." })
+        if (!cancelled) {
+          setState({
+            url: null,
+            type: "",
+            error: err?.status === 404 ? "This lesson's recording is missing." : err?.message || "This recording couldn't be loaded.",
+          })
+        }
       }
     }
     load()
@@ -38,7 +44,7 @@ export default function AudioPlayer({ audioId, blob, title = "lesson", autoPlay 
       cancelled = true
       if (url) URL.revokeObjectURL(url)
     }
-  }, [audioId, blob])
+  }, [lessonId, blob])
 
   // Chrome saves browser recordings without their total length, which breaks the
   // progress bar and seeking. Jumping to the very end makes Chrome work it out.

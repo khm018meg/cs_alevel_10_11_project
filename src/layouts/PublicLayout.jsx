@@ -49,6 +49,9 @@ export default function PublicLayout() {
             </a>
           </nav>
 
+          <Button asChild variant="ghost" size="sm">
+            <Link to="/login">Log in</Link>
+          </Button>
           {/* Header Action Buttons */}
           <div className="flex items-center gap-2.5 shrink-0">
             <Button

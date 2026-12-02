@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react"
+import { Link, useLocation, useNavigate } from "react-router-dom"
 import {
   Mic,
   Play,
@@ -20,6 +21,9 @@ import {
   Volume2,
   ChevronRight,
   Headphones,
+  Loader2,
+  AlertCircle,
+  LogIn,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -28,11 +32,8 @@ import RecordLessonModal from "@/components/lessons/RecordLessonModal"
 import LessonViewerModal from "@/components/lessons/LessonViewerModal"
 import NoteFormatsShowcase from "@/components/lessons/NoteFormatsShowcase"
 import AudioPlayer from "@/components/lessons/AudioPlayer"
-import { deleteAudio } from "@/lib/audioStore"
-
-const STORAGE_KEY = "lessonlink_lessons_v2"
-// Older versions saved the fake demo lessons under these keys
-const OLD_STORAGE_KEYS = ["lessonlink_lessons_v1", "lectura_lessons_v1"]
+import { useAuth } from "@/hooks/useAuth"
+import { listLessons, deleteLesson } from "@/lib/lessonsApi"
 
 const SUBJECT_FILTERS = [
   "All",
@@ -43,16 +44,13 @@ const SUBJECT_FILTERS = [
 ]
 
 export default function LandingPage() {
-  const [lessons, setLessons] = useState(() => {
-    try {
-      OLD_STORAGE_KEYS.forEach((key) => localStorage.removeItem(key))
-      const saved = localStorage.getItem(STORAGE_KEY)
-      if (saved) return JSON.parse(saved)
-    } catch (e) {
-      console.error("Failed to load lessons from localStorage", e)
-    }
-    return []
-  })
+  const { user, isLoading: authLoading } = useAuth()
+  const navigate = useNavigate()
+  const location = useLocation()
+
+  // The logged-in user's lessons, loaded from the backend
+  const [library, setLibrary] = useState({ userId: null, items: [], error: null })
+  const [reloadKey, setReloadKey] = useState(0)
 
   // Modal states
   const [isRecordModalOpen, setIsRecordModalOpen] = useState(false)
@@ -65,49 +63,57 @@ export default function LandingPage() {
   // Which lesson card is showing its audio player
   const [playingLessonId, setPlayingLessonId] = useState(null)
 
+  // Load lessons whenever someone logs in (or after "Try again")
+  useEffect(() => {
+    if (!user) return
+    let cancelled = false
+    listLessons()
+      .then((items) => { if (!cancelled) setLibrary({ userId: user.id, items, error: null }) })
+      .catch((err) => { if (!cancelled) setLibrary({ userId: user.id, items: [], error: err.message }) })
+    return () => { cancelled = true }
+  }, [user, reloadKey])
+
+  const lessons = user && library.userId === user.id ? library.items : []
+  const isLibraryLoading = authLoading || (!!user && library.userId !== user.id)
+  const libraryError = user && library.userId === user.id ? library.error : null
+
+  const retryLoading = () => {
+    setLibrary({ userId: null, items: [], error: null })
+    setReloadKey((k) => k + 1)
+  }
+
+  // Recording needs an account (lessons are saved to it). Logged out -> go to login first.
+  const openRecorder = () => {
+    if (user) setIsRecordModalOpen(true)
+    else navigate("/login", { state: { from: location } })
+  }
+
   // Listen for global navbar event 'open-recorder'
   useEffect(() => {
-    const handleOpen = () => setIsRecordModalOpen(true)
+    const handleOpen = () => {
+      if (user) setIsRecordModalOpen(true)
+      else navigate("/login", { state: { from: location } })
+    }
     window.addEventListener("open-recorder", handleOpen)
     return () => window.removeEventListener("open-recorder", handleOpen)
-  }, [])
-
-  // Sync to localStorage
-  const updateLessons = (newLessons) => {
-    setLessons(newLessons)
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(newLessons))
-    } catch (e) {
-      console.error("Failed to save to localStorage", e)
-    }
-  }
+  }, [user, navigate, location])
 
   const handleLessonCreated = (newLesson) => {
-    setLessons((prev) => {
-      const updated = [newLesson, ...prev]
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(updated))
-      } catch (e) {
-        console.error("Failed to save to localStorage", e)
-      }
-      return updated
-    })
+    setLibrary((lib) => ({ ...lib, items: [newLesson, ...lib.items] }))
   }
 
-  const handleDeleteLesson = (id, e) => {
+  const handleDeleteLesson = async (id, e) => {
     e.stopPropagation()
-    if (confirm("Are you sure you want to remove this recorded lesson?")) {
-      const lesson = lessons.find(l => l.id === id)
-      const updated = lessons.filter(l => l.id !== id)
-      updateLessons(updated)
-      if (lesson?.audioId) {
-        deleteAudio(lesson.audioId).catch((err) => console.error("Failed to delete recording", err))
-      }
-      if (playingLessonId === id) setPlayingLessonId(null)
-      if (selectedLessonForViewer?.id === id) {
-        setSelectedLessonForViewer(null)
-      }
+    if (!confirm("Delete this lesson and its recording? This can't be undone.")) return
+    try {
+      await deleteLesson(id)
+    } catch (err) {
+      alert(`Couldn't delete the lesson: ${err.message}`)
+      return
     }
+    setLibrary((lib) => ({ ...lib, items: lib.items.filter((l) => l.id !== id) }))
+    if (playingLessonId === id) setPlayingLessonId(null)
+    if (selectedLessonForViewer?.id === id) setSelectedLessonForViewer(null)
   }
 
   // Filtered lessons
@@ -163,7 +169,7 @@ export default function LandingPage() {
           <div className="flex flex-col sm:flex-row items-center justify-center gap-4 pt-2">
             <Button
               size="lg"
-              onClick={() => setIsRecordModalOpen(true)}
+              onClick={openRecorder}
               className="gap-2.5 h-12 px-6 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-700 hover:to-rose-700 text-white font-semibold shadow-lg shadow-rose-500/25 transition-all hover:scale-105 active:scale-95 text-sm sm:text-base"
             >
               <span className="relative flex h-3 w-3">
@@ -255,7 +261,7 @@ export default function LandingPage() {
 
           <div className="flex items-center gap-2.5">
             <Button
-              onClick={() => setIsRecordModalOpen(true)}
+              onClick={openRecorder}
               className="gap-2 bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-700 hover:to-rose-700 text-white shadow-sm shadow-rose-500/20"
             >
               <Plus className="h-4 w-4" />
@@ -298,7 +304,38 @@ export default function LandingPage() {
         </div>
 
         {/* Lessons Cards Grid */}
-        {filteredLessons.length > 0 ? (
+        {!user && !authLoading ? (
+          <div className="p-12 text-center rounded-2xl border border-dashed border-border bg-card space-y-4">
+            <div className="h-12 w-12 rounded-full bg-indigo-100 text-indigo-600 dark:bg-indigo-950 dark:text-indigo-300 flex items-center justify-center mx-auto">
+              <LogIn className="h-6 w-6" />
+            </div>
+            <div>
+              <h3 className="font-bold text-base text-foreground">Log in to see your lessons</h3>
+              <p className="text-xs text-muted-foreground mt-1">
+                Your recordings are saved to your account, so you can listen to them from any device.
+              </p>
+            </div>
+            <div className="flex items-center justify-center gap-3">
+              <Button asChild variant="outline" size="sm">
+                <Link to="/signup" state={{ from: location }}>Create account</Link>
+              </Button>
+              <Button asChild size="sm" className="bg-indigo-600 hover:bg-indigo-700 text-white">
+                <Link to="/login" state={{ from: location }}>Log in</Link>
+              </Button>
+            </div>
+          </div>
+        ) : isLibraryLoading ? (
+          <div className="p-12 flex items-center justify-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="h-5 w-5 animate-spin text-indigo-600" />
+            Loading your lessons…
+          </div>
+        ) : libraryError ? (
+          <div className="p-12 text-center rounded-2xl border border-dashed border-rose-200 dark:border-rose-900 bg-card space-y-3">
+            <AlertCircle className="h-8 w-8 text-rose-500 mx-auto" />
+            <p className="text-sm text-foreground">Couldn&apos;t load your lessons: {libraryError}</p>
+            <Button variant="outline" size="sm" onClick={retryLoading}>Try again</Button>
+          </div>
+        ) : filteredLessons.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 gap-5">
             {filteredLessons.map((lesson) => {
               const isPlaying = playingLessonId === lesson.id
@@ -354,9 +391,9 @@ export default function LandingPage() {
                     </div>
 
                     {/* Audio: a real player, loaded only when you press play */}
-                    {lesson.audioId ? (
+                    {lesson.hasAudio ? (
                       isPlaying ? (
-                        <AudioPlayer audioId={lesson.audioId} title={lesson.title} autoPlay />
+                        <AudioPlayer lessonId={lesson.id} title={lesson.title} autoPlay />
                       ) : (
                         <button
                           onClick={(e) => showAudioPlayer(lesson.id, e)}
@@ -446,7 +483,7 @@ export default function LandingPage() {
               )}
               <Button
                 size="sm"
-                onClick={() => setIsRecordModalOpen(true)}
+                onClick={openRecorder}
                 className="bg-indigo-600 hover:bg-indigo-700 text-white gap-1.5"
               >
                 <Mic className="h-4 w-4" />
@@ -533,7 +570,7 @@ export default function LandingPage() {
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
             <Button
               size="lg"
-              onClick={() => setIsRecordModalOpen(true)}
+              onClick={openRecorder}
               className="gap-2.5 h-12 px-7 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-700 hover:to-rose-700 text-white font-semibold shadow-lg shadow-rose-500/25"
             >
               <Mic className="h-4 w-4" />
