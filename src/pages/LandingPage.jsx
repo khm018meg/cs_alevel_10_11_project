@@ -19,17 +19,20 @@ import {
   User,
   Volume2,
   ChevronRight,
-  Radio,
-  Share2,
-  RotateCcw
+  Headphones,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
-import { INITIAL_LESSONS } from "@/data/mockLessons"
 import RecordLessonModal from "@/components/lessons/RecordLessonModal"
 import LessonViewerModal from "@/components/lessons/LessonViewerModal"
 import NoteFormatsShowcase from "@/components/lessons/NoteFormatsShowcase"
+import AudioPlayer from "@/components/lessons/AudioPlayer"
+import { deleteAudio } from "@/lib/audioStore"
+
+const STORAGE_KEY = "lessonlink_lessons_v2"
+// Older versions saved the fake demo lessons under these keys
+const OLD_STORAGE_KEYS = ["lessonlink_lessons_v1", "lectura_lessons_v1"]
 
 const SUBJECT_FILTERS = [
   "All",
@@ -42,12 +45,13 @@ const SUBJECT_FILTERS = [
 export default function LandingPage() {
   const [lessons, setLessons] = useState(() => {
     try {
-      const saved = localStorage.getItem("lectura_lessons_v1")
+      OLD_STORAGE_KEYS.forEach((key) => localStorage.removeItem(key))
+      const saved = localStorage.getItem(STORAGE_KEY)
       if (saved) return JSON.parse(saved)
     } catch (e) {
       console.error("Failed to load lessons from localStorage", e)
     }
-    return INITIAL_LESSONS
+    return []
   })
 
   // Modal states
@@ -58,7 +62,7 @@ export default function LandingPage() {
   const [searchQuery, setSearchQuery] = useState("")
   const [selectedSubject, setSelectedSubject] = useState("All")
 
-  // Audio preview playing card ID
+  // Which lesson card is showing its audio player
   const [playingLessonId, setPlayingLessonId] = useState(null)
 
   // Listen for global navbar event 'open-recorder'
@@ -72,34 +76,38 @@ export default function LandingPage() {
   const updateLessons = (newLessons) => {
     setLessons(newLessons)
     try {
-      localStorage.setItem("lectura_lessons_v1", JSON.stringify(newLessons))
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(newLessons))
     } catch (e) {
       console.error("Failed to save to localStorage", e)
     }
   }
 
   const handleLessonCreated = (newLesson) => {
-    const updated = [newLesson, ...lessons]
-    updateLessons(updated)
-    // Open in viewer after short delay
-    setTimeout(() => {
-      setSelectedLessonForViewer(newLesson)
-    }, 600)
+    setLessons((prev) => {
+      const updated = [newLesson, ...prev]
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(updated))
+      } catch (e) {
+        console.error("Failed to save to localStorage", e)
+      }
+      return updated
+    })
   }
 
   const handleDeleteLesson = (id, e) => {
     e.stopPropagation()
     if (confirm("Are you sure you want to remove this recorded lesson?")) {
+      const lesson = lessons.find(l => l.id === id)
       const updated = lessons.filter(l => l.id !== id)
       updateLessons(updated)
+      if (lesson?.audioId) {
+        deleteAudio(lesson.audioId).catch((err) => console.error("Failed to delete recording", err))
+      }
+      if (playingLessonId === id) setPlayingLessonId(null)
       if (selectedLessonForViewer?.id === id) {
         setSelectedLessonForViewer(null)
       }
     }
-  }
-
-  const handleResetDemoData = () => {
-    updateLessons(INITIAL_LESSONS)
   }
 
   // Filtered lessons
@@ -119,9 +127,9 @@ export default function LandingPage() {
     return matchesSubject && matchesQuery
   })
 
-  const togglePlayAudioPreview = (lessonId, e) => {
+  const showAudioPlayer = (lessonId, e) => {
     e.stopPropagation()
-    setPlayingLessonId(prev => (prev === lessonId ? null : lessonId))
+    setPlayingLessonId(lessonId)
   }
 
   return (
@@ -241,7 +249,7 @@ export default function LandingPage() {
               Previous Recorded Lessons
             </h2>
             <p className="text-sm text-muted-foreground mt-1">
-              Select any lesson below to view AI summaries, Cornell notes, interactive flashcard decks, and quizzes.
+              Every lesson you record or upload is saved here so you can listen to it again.
             </p>
           </div>
 
@@ -254,18 +262,6 @@ export default function LandingPage() {
               <span>Record New Lesson</span>
             </Button>
 
-            {lessons.length < INITIAL_LESSONS.length && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleResetDemoData}
-                className="gap-1 text-xs"
-                title="Restore all demo lectures"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>Restore Demos</span>
-              </Button>
-            )}
           </div>
         </div>
 
@@ -357,53 +353,43 @@ export default function LandingPage() {
                       )}
                     </div>
 
-                    {/* Audio Player Bar Simulation */}
-                    <div
-                      onClick={(e) => togglePlayAudioPreview(lesson.id, e)}
-                      className={`p-2.5 rounded-xl border flex items-center gap-3 transition-colors ${
-                        isPlaying
-                          ? "border-indigo-500 bg-indigo-50/50 dark:bg-indigo-950/30"
-                          : "border-border/60 bg-muted/20 hover:bg-muted/40"
-                      }`}
-                    >
-                      <button className="h-7 w-7 rounded-full bg-indigo-600 text-white flex items-center justify-center shrink-0">
-                        {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 ml-0.5" />}
-                      </button>
-
-                      {/* Animated audio bars */}
-                      <div className="flex-1 flex items-center gap-1 h-5 overflow-hidden">
-                        {Array.from({ length: 22 }).map((_, barIdx) => {
-                          const heights = [12, 18, 8, 20, 14, 10, 22, 16, 9, 15, 18, 12, 21, 14, 8, 19, 11, 17, 13, 20, 10, 15]
-                          const h = isPlaying ? heights[barIdx % heights.length] : 6
-                          return (
-                            <span
-                              key={barIdx}
-                              style={{ height: `${h}px` }}
-                              className={`w-1 rounded-full transition-all duration-200 ${
-                                isPlaying ? "bg-indigo-600" : "bg-muted-foreground/30"
-                              }`}
-                            />
-                          )
-                        })}
+                    {/* Audio: a real player, loaded only when you press play */}
+                    {lesson.audioId ? (
+                      isPlaying ? (
+                        <AudioPlayer audioId={lesson.audioId} title={lesson.title} autoPlay />
+                      ) : (
+                        <button
+                          onClick={(e) => showAudioPlayer(lesson.id, e)}
+                          className="w-full p-2.5 rounded-xl border border-border/60 bg-muted/20 hover:bg-muted/40 flex items-center gap-3 transition-colors text-left"
+                        >
+                          <span className="h-7 w-7 rounded-full bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                            <Play className="h-3.5 w-3.5 ml-0.5" />
+                          </span>
+                          <span className="flex-1 text-xs font-medium text-foreground">Play recording</span>
+                          <span className="text-[11px] font-mono text-muted-foreground shrink-0">{lesson.duration}</span>
+                        </button>
+                      )
+                    ) : (
+                      <div className="p-2.5 rounded-xl border border-border/60 bg-muted/20 text-xs text-muted-foreground">
+                        No recording saved for this lesson.
                       </div>
+                    )}
 
-                      <span className="text-[11px] font-mono text-muted-foreground shrink-0">
-                        {isPlaying ? "Playing preview" : lesson.duration}
-                      </span>
-                    </div>
-
-                    {/* AI Summary Excerpt */}
-                    <div className="p-3 rounded-xl bg-muted/20 border border-border/50 text-xs text-foreground/80 leading-relaxed">
-                      <span className="font-semibold text-indigo-600 dark:text-indigo-400 block mb-0.5 flex items-center gap-1">
-                        <Sparkles className="h-3 w-3" />
-                        AI Summary:
-                      </span>
-                      {lesson.summary?.headline}
-                    </div>
+                    {/* AI Summary Excerpt (only once real AI notes exist) */}
+                    {lesson.summary?.headline && (
+                      <div className="p-3 rounded-xl bg-muted/20 border border-border/50 text-xs text-foreground/80 leading-relaxed">
+                        <span className="font-semibold text-indigo-600 dark:text-indigo-400 block mb-0.5 flex items-center gap-1">
+                          <Sparkles className="h-3 w-3" />
+                          AI Summary:
+                        </span>
+                        {lesson.summary.headline}
+                      </div>
+                    )}
                   </div>
 
                   {/* Bottom Row: Note types ready & CTA */}
                   <div className="pt-4 mt-4 border-t border-border/60 flex flex-wrap items-center justify-between gap-3">
+                    {lesson.summary ? (
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Notes:</span>
                       <span className="text-[11px] px-2 py-0.5 rounded-md bg-muted text-foreground font-medium flex items-center gap-1">
@@ -416,13 +402,18 @@ export default function LandingPage() {
                         <HelpCircle className="h-3 w-3 text-sky-500" /> {lesson.quiz.length} Qs Quiz
                       </span>
                     </div>
+                    ) : (
+                      <span className="text-[11px] px-2 py-0.5 rounded-md bg-muted text-muted-foreground font-medium flex items-center gap-1">
+                        <Headphones className="h-3 w-3" /> Audio only · AI notes coming soon
+                      </span>
+                    )}
 
                     <Button
                       variant="ghost"
                       size="sm"
                       className="text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 hover:bg-indigo-50 dark:hover:bg-indigo-950 gap-1 text-xs font-semibold p-0 h-auto"
                     >
-                      <span>Study Notes</span>
+                      <span>Open Lesson</span>
                       <ChevronRight className="h-3.5 w-3.5" />
                     </Button>
                   </div>
@@ -436,9 +427,15 @@ export default function LandingPage() {
               <Search className="h-6 w-6" />
             </div>
             <div>
-              <h3 className="font-bold text-base text-foreground">No lessons found</h3>
+              <h3 className="font-bold text-base text-foreground">
+                {lessons.length === 0 ? "No lessons yet" : "No lessons found"}
+              </h3>
               <p className="text-xs text-muted-foreground mt-1">
-                {searchQuery ? `No results matching "${searchQuery}"` : "You haven't recorded any lessons in this category yet."}
+                {lessons.length === 0
+                  ? "Record your first lesson and it will show up here."
+                  : searchQuery
+                    ? `No results matching "${searchQuery}"`
+                    : "You haven't recorded any lessons in this category yet."}
               </p>
             </div>
             <div className="flex items-center justify-center gap-3">
@@ -471,7 +468,7 @@ export default function LandingPage() {
               3 Simple Steps
             </Badge>
             <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-foreground">
-              How Lectura AI Works
+              How LessonLink Works
             </h2>
             <p className="text-muted-foreground text-sm sm:text-base">
               From noisy lecture hall to pristine Cornell notes and flashcards in under two minutes.
@@ -548,7 +545,7 @@ export default function LandingPage() {
               size="lg"
               className="gap-2 h-12 px-6 rounded-xl text-sm font-medium"
             >
-              <a href="#lessons">View Sample Notes</a>
+              <a href="#lessons">View Your Lessons</a>
             </Button>
           </div>
         </div>
@@ -562,6 +559,7 @@ export default function LandingPage() {
       />
 
       <LessonViewerModal
+        key={selectedLessonForViewer?.id}
         lesson={selectedLessonForViewer}
         isOpen={!!selectedLessonForViewer}
         onClose={() => setSelectedLessonForViewer(null)}

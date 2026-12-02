@@ -6,22 +6,16 @@ import {
   Play,
   Upload,
   Radio,
-  Sparkles,
   CheckCircle2,
-  BookOpen,
+  AlertCircle,
+  Loader2,
+  FileAudio,
   X
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Badge } from "@/components/ui/badge"
-
-const NOTE_TYPES = [
-  { id: "all", label: "Complete Study Pack (All Formats)", desc: "Cornell Notes + Flashcards + Quiz + Summary" },
-  { id: "cornell", label: "Cornell Method Notes", desc: "Two-column cues & notes with bottom synthesis" },
-  { id: "summary", label: "Executive Bullet Summary", desc: "Fast high-level takeaways and core concepts" },
-  { id: "flashcards", label: "Interactive Flashcard Deck", desc: "Active recall study cards for exam preparation" },
-  { id: "quiz", label: "Practice Quiz & Self-Test", desc: "Multiple choice exam questions with explanations" }
-]
+import AudioPlayer from "@/components/lessons/AudioPlayer"
+import { saveAudio, formatDuration } from "@/lib/audioStore"
 
 const SUBJECTS = [
   "Computer Science",
@@ -35,234 +29,335 @@ const SUBJECTS = [
   "General Lecture"
 ]
 
+// Current time in ms. Only ever called from event handlers, never while rendering.
+const now = () => Date.now()
+
+const BAR_COUNT = 28
+const FLAT_BARS = Array.from({ length: BAR_COUNT }, () => 6)
+
+// Audio formats to try, best first. Chrome/Firefox use webm, Safari uses mp4.
+const MIME_TYPES = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"]
+
+function pickMimeType() {
+  if (typeof MediaRecorder === "undefined") return null
+  return MIME_TYPES.find((type) => MediaRecorder.isTypeSupported(type)) || ""
+}
+
+function subjectColorFor(subject) {
+  if (subject.includes("Computer")) return "indigo"
+  if (subject.includes("Econ")) return "amber"
+  if (subject.includes("Bio")) return "emerald"
+  return "rose"
+}
+
+// Gets an audio file's length in seconds by loading it into a hidden audio element.
+function readFileDuration(file) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file)
+    const el = document.createElement("audio")
+    el.preload = "metadata"
+    el.onloadedmetadata = () => {
+      const d = el.duration
+      URL.revokeObjectURL(url)
+      resolve(Number.isFinite(d) ? d : 0)
+    }
+    el.onerror = () => {
+      URL.revokeObjectURL(url)
+      resolve(0)
+    }
+    el.src = url
+  })
+}
+
+function friendlyError(err, source) {
+  if (err?.name === "NotAllowedError") {
+    return source === "screen"
+      ? "Screen sharing was cancelled or blocked."
+      : "Microphone access was blocked. Click the icon in your browser's address bar to allow the microphone, then try again."
+  }
+  if (err?.name === "NotFoundError") return "No microphone was found. Plug one in or check your system sound settings."
+  if (err?.name === "NotReadableError") return "Your microphone is being used by another app. Close it and try again."
+  return err?.message || "Something went wrong while starting the recording."
+}
+
 export default function RecordLessonModal({ isOpen, onClose, onLessonCreated }) {
-  const [step, setStep] = useState("setup") // 'setup' | 'recording' | 'processing' | 'done'
+  const [step, setStep] = useState("setup") // 'setup' | 'recording' | 'saving' | 'done'
   const [title, setTitle] = useState("")
   const [subject, setSubject] = useState("Computer Science")
   const [professor, setProfessor] = useState("")
-  const [selectedNoteType, setSelectedNoteType] = useState("all")
-  const [audioSource, setAudioSource] = useState("mic") // 'mic' | 'upload' | 'screen'
+  const [audioSource, setAudioSource] = useState("mic") // 'mic' | 'screen' | 'upload'
+  const [error, setError] = useState(null)
 
-  // Recording states
+  // Upload
+  const [uploadFile, setUploadFile] = useState(null)
+  const fileInputRef = useRef(null)
+
+  // Recording
   const [isPaused, setIsPaused] = useState(false)
-  const [secondsElapsed, setSecondsElapsed] = useState(0)
-  const [simulatedTranscript, setSimulatedTranscript] = useState([])
-  const [processingProgress, setProcessingProgress] = useState(0)
-  const [createdLesson, setCreatedLesson] = useState(null)
-  const [waveformBars, setWaveformBars] = useState(Array.from({ length: 28 }, () => 15))
+  const [elapsedMs, setElapsedMs] = useState(0)
+  const [levels, setLevels] = useState(FLAT_BARS)
 
-  const timerRef = useRef(null)
-  const mediaStreamRef = useRef(null)
-  const audioContextRef = useRef(null)
-  const animationFrameRef = useRef(null)
+  // Result
+  const [savedLesson, setSavedLesson] = useState(null)
+  const [savedBlob, setSavedBlob] = useState(null)
 
-  const cleanupAudio = () => {
-    if (timerRef.current) clearInterval(timerRef.current)
-    if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current)
-    if (mediaStreamRef.current) {
-      mediaStreamRef.current.getTracks().forEach(track => track.stop())
-      mediaStreamRef.current = null
+  const recorderRef = useRef(null)
+  const streamsRef = useRef([])        // every stream we opened, so we can turn them all off
+  const chunksRef = useRef([])
+  const audioCtxRef = useRef(null)
+  const rafRef = useRef(null)
+  const tickRef = useRef(null)
+  const startedAtRef = useRef(0)       // when recording last started/resumed
+  const accumulatedRef = useRef(0)     // recorded time before the last pause (ms)
+  const discardRef = useRef(false)     // true = throw the recording away instead of saving
+
+  const currentElapsed = () =>
+    accumulatedRef.current + (recorderRef.current?.state === "recording" ? now() - startedAtRef.current : 0)
+
+  // Turns off the microphone/screen share, the level meter and the timer.
+  const releaseDevices = () => {
+    if (tickRef.current) clearInterval(tickRef.current)
+    if (rafRef.current) cancelAnimationFrame(rafRef.current)
+    tickRef.current = null
+    rafRef.current = null
+    streamsRef.current.forEach((stream) => stream.getTracks().forEach((track) => track.stop()))
+    streamsRef.current = []
+    if (audioCtxRef.current && audioCtxRef.current.state !== "closed") {
+      audioCtxRef.current.close().catch(() => {})
     }
-    if (audioContextRef.current && audioContextRef.current.state !== "closed") {
-      try {
-        audioContextRef.current.close()
-      } catch {
-        // ignore
-      }
-      audioContextRef.current = null
-    }
+    audioCtxRef.current = null
   }
 
-  const handleModalClose = () => {
-    cleanupAudio()
+  const resetState = () => {
     setStep("setup")
-    setSecondsElapsed(0)
+    setTitle("")
+    setProfessor("")
+    setError(null)
+    setUploadFile(null)
     setIsPaused(false)
-    setProcessingProgress(0)
-    setCreatedLesson(null)
-    onClose()
+    setElapsedMs(0)
+    setLevels(FLAT_BARS)
+    setSavedLesson(null)
+    setSavedBlob(null)
   }
 
+  // If the modal is removed mid-recording, throw the recording away and free the mic.
   useEffect(() => {
     return () => {
-      cleanupAudio()
+      discardRef.current = true
+      if (recorderRef.current && recorderRef.current.state !== "inactive") recorderRef.current.stop()
+      releaseDevices()
     }
   }, [])
 
-  // Handle waveform animation during recording
-  useEffect(() => {
-    if (step === "recording" && !isPaused) {
-      const interval = setInterval(() => {
-        setWaveformBars(() =>
-          Array.from({ length: 28 }, () => Math.floor(Math.random() * 50) + 15)
-        )
-      }, 120)
-      return () => clearInterval(interval)
+  const handleModalClose = () => {
+    if (step === "recording") {
+      if (!confirm("Stop recording and discard it? The audio won't be saved.")) return
+      discardRef.current = true
+      if (recorderRef.current && recorderRef.current.state !== "inactive") recorderRef.current.stop()
+      releaseDevices()
     }
-  }, [step, isPaused])
+    if (step === "saving") return // wait until saving finishes
+    resetState()
+    onClose()
+  }
 
-  // Recording timer
-  useEffect(() => {
-    if (step === "recording" && !isPaused) {
-      timerRef.current = setInterval(() => {
-        setSecondsElapsed(prev => {
-          const next = prev + 1
-          // simulate live transcript stream
-          if (next === 3) {
-            setSimulatedTranscript(t => [...t, "Speaker: Welcome everyone, let's begin today's lecture."])
-          } else if (next === 7) {
-            setSimulatedTranscript(t => [...t, "Speaker: We are examining the core principles and mathematical foundations..."])
-          } else if (next === 13) {
-            setSimulatedTranscript(t => [...t, "Speaker: Notice how changes in parameters propagate through the system."])
-          } else if (next === 19) {
-            setSimulatedTranscript(t => [...t, "Speaker: Let's formulate the governing equations step-by-step."])
-          }
-          return next
-        })
-      }, 1000)
-    } else {
-      if (timerRef.current) clearInterval(timerRef.current)
+  // Saves the audio in the browser database and the lesson details in the library.
+  const saveLesson = async (blob, seconds) => {
+    if (!blob || blob.size === 0) {
+      setError("Nothing was recorded. Check that the right microphone is selected and try again.")
+      setStep("setup")
+      return
     }
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current)
+    setStep("saving")
+    const id = `lesson-${now()}`
+    try {
+      await saveAudio(id, blob)
+    } catch (err) {
+      console.error("Failed to save recording", err)
+      setError("The recording couldn't be saved. Your browser storage may be full.")
+      setStep("setup")
+      return
     }
-  }, [step, isPaused])
+
+    const lessonTitle =
+      title.trim() ||
+      `Lecture Recording - ${new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
+
+    const lesson = {
+      id,
+      title: lessonTitle,
+      subject,
+      subjectColor: subjectColorFor(subject),
+      professor: professor.trim() || null,
+      date: new Date().toISOString().split("T")[0],
+      durationSeconds: Math.round(seconds),
+      duration: formatDuration(seconds),
+      durationMinutes: Math.round(seconds / 60),
+      audioId: id,
+      audioType: blob.type,
+      // No AI notes yet: these get filled in once real transcription is added.
+      summary: null,
+      cornellNotes: null,
+      flashcards: [],
+      quiz: [],
+      transcript: []
+    }
+
+    onLessonCreated(lesson)
+    setSavedLesson(lesson)
+    setSavedBlob(blob)
+    setStep("done")
+  }
+
+  // Draws the live level meter from the real audio coming in.
+  const startLevelMeter = (stream) => {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)()
+      const analyser = ctx.createAnalyser()
+      analyser.fftSize = 128
+      analyser.smoothingTimeConstant = 0.6
+      ctx.createMediaStreamSource(stream).connect(analyser)
+      audioCtxRef.current = ctx
+
+      const data = new Uint8Array(analyser.frequencyBinCount)
+      let frame = 0
+      const draw = () => {
+        rafRef.current = requestAnimationFrame(draw)
+        if (frame++ % 3 !== 0) return
+        analyser.getByteFrequencyData(data)
+        setLevels(
+          Array.from({ length: BAR_COUNT }, (_, i) => 6 + Math.round((data[i + 1] / 255) * 50))
+        )
+      }
+      draw()
+    } catch (err) {
+      console.warn("Level meter unavailable", err)
+    }
+  }
 
   const startRecording = async () => {
-    const finalTitle = title.trim() || `Lecture Recording - ${new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
-    setTitle(finalTitle)
-    setSecondsElapsed(0)
-    setIsPaused(false)
-    setSimulatedTranscript(["[Audio stream initialized. AI Whisper active...]"])
-    setStep("recording")
+    setError(null)
+    const mimeType = pickMimeType()
+    if (mimeType === null || !navigator.mediaDevices) {
+      setError("Your browser can't record audio. Try the latest Chrome, Edge, Firefox or Safari.")
+      return
+    }
 
-    // Try to get real microphone if available
     try {
-      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia && audioSource === "mic") {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-        mediaStreamRef.current = stream
+      let recordStream
+      if (audioSource === "screen") {
+        if (!navigator.mediaDevices.getDisplayMedia) {
+          throw new Error("Your browser can't record tab audio. Use Chrome or Edge, or record with the microphone.")
+        }
+        const display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })
+        streamsRef.current.push(display)
+        const audioTracks = display.getAudioTracks()
+        if (audioTracks.length === 0) {
+          throw new Error('No audio was shared. Pick a browser tab and turn on "Share tab audio", then try again.')
+        }
+        recordStream = new MediaStream(audioTracks)
+      } else {
+        recordStream = await navigator.mediaDevices.getUserMedia({ audio: true })
+        streamsRef.current.push(recordStream)
       }
+
+      // If the mic is unplugged or the user clicks "Stop sharing", save what we have.
+      recordStream.getAudioTracks().forEach((track) => {
+        track.onended = () => stopRecording()
+      })
+
+      const recorder = new MediaRecorder(recordStream, mimeType ? { mimeType } : undefined)
+      chunksRef.current = []
+      discardRef.current = false
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) chunksRef.current.push(e.data)
+      }
+      recorder.onstop = () => {
+        releaseDevices()
+        if (discardRef.current) return
+        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || mimeType || "audio/webm" })
+        saveLesson(blob, accumulatedRef.current / 1000)
+      }
+      recorderRef.current = recorder
+
+      recorder.start(1000) // hand over audio every second, so nothing is lost if something fails
+      accumulatedRef.current = 0
+      startedAtRef.current = now()
+      setElapsedMs(0)
+      setIsPaused(false)
+      tickRef.current = setInterval(() => setElapsedMs(currentElapsed()), 250)
+      startLevelMeter(recordStream)
+      setStep("recording")
     } catch (err) {
-      console.log("Mic access not granted or unavailable, falling back to simulated audio.", err)
+      console.error("Could not start recording", err)
+      releaseDevices()
+      setError(friendlyError(err, audioSource))
     }
   }
 
   const togglePause = () => {
-    setIsPaused(!isPaused)
-  }
-
-  const stopAndProcess = () => {
-    cleanupAudio()
-    setStep("processing")
-    setProcessingProgress(15)
-
-    const interval = setInterval(() => {
-      setProcessingProgress(prev => {
-        if (prev >= 95) {
-          clearInterval(interval)
-          finishAIProcessing()
-          return 100
-        }
-        return prev + 20
-      })
-    }, 400)
-  }
-
-  const finishAIProcessing = () => {
-    const lessonTitle = title.trim() || "Advanced Lecture Notes"
-    const minutes = Math.max(1, Math.round(secondsElapsed / 60) || 34)
-    const formattedDuration = `${Math.floor(minutes / 60) > 0 ? Math.floor(minutes / 60) + ":" : ""}${minutes % 60 < 10 ? "0" : ""}${minutes % 60}:00`
-
-    const newLesson = {
-      id: "lesson-" + Date.now(),
-      title: lessonTitle,
-      subject: subject,
-      subjectColor: subject.includes("Computer") ? "indigo" : subject.includes("Econ") ? "amber" : subject.includes("Bio") ? "emerald" : "rose",
-      professor: professor.trim() || "Guest Lecturer",
-      date: new Date().toISOString().split("T")[0],
-      duration: formattedDuration,
-      durationMinutes: minutes,
-      audioUrl: null,
-      summary: {
-        headline: `AI-generated analysis and structured synthesis of ${lessonTitle}.`,
-        keyPoints: [
-          `Fundamental thesis established in the opening segment regarding ${subject.toLowerCase()} systems.`,
-          "Detailed decomposition of core variables, boundary conditions, and causal mechanisms.",
-          "Practical implications for real-world scenarios and upcoming exam evaluations.",
-          "Synthesis of cross-cutting relationships with prerequisite topics."
-        ],
-        coreTerms: [
-          { term: "Fundamental Equation", definition: "Governing relationship discussed in the first half of the lecture." },
-          { term: "Equilibrium Condition", definition: "Stable state reached when opposing dynamics balance out." },
-          { term: "Empirical Verification", definition: "Experimental and observational evidence supporting the proposed model." }
-        ]
-      },
-      cornellNotes: {
-        cues: [
-          { cue: "What is the primary problem statement?", note: "The lecture addressed the core limitations of previous models and proposed an updated framework." },
-          { cue: "Key mathematical / structural insight", note: "System stability depends heavily on parameter calibration and proper initial assumptions." },
-          { cue: "Important test takeaway", note: "Be prepared to derive the standard form and explain the underlying assumptions on the midterm." }
-        ],
-        summary: `Comprehensive analysis of ${lessonTitle}. Focus on mastering the governing equations and understanding the real-world applications outlined during the discussion.`
-      },
-      flashcards: [
-        {
-          question: `What was the central concept explored in "${lessonTitle}"?`,
-          answer: `The primary theoretical framework and governing rules of ${subject.toLowerCase()}, including practical derivations.`
-        },
-        {
-          question: "What is the critical condition for system equilibrium discussed?",
-          answer: "All internal forces or counterbalancing flows must equalize under the boundary constraints."
-        },
-        {
-          question: "How can this lecture's topic be applied in practice?",
-          answer: "By calibrating parameters against empirical datasets and cross-verifying outcomes."
-        }
-      ],
-      quiz: [
-        {
-          question: `Which statement best captures the main thesis of "${lessonTitle}"?`,
-          options: [
-            "The model only holds under frictionless theoretical laboratory settings",
-            "Modern frameworks balance theoretical precision with empirical stability",
-            "The historical interpretation has been completely invalidated without replacement",
-            "None of the variables show statistically significant correlations"
-          ],
-          correctIndex: 1,
-          explanation: "As explained during the lecture, contemporary models unify previous disparate theories into an empirically verified framework."
-        },
-        {
-          question: "Which prerequisite concept was identified as most critical for mastering this topic?",
-          options: [
-            "Basic linear algebra and differential equations",
-            "Rhetorical discourse analysis",
-            "Manual hand calculations without calculators",
-            "Memorization of historical chronological dates"
-          ],
-          correctIndex: 0,
-          explanation: "The lecturer emphasized the mathematical underpinnings required for formal derivation."
-        }
-      ],
-      transcript: [
-        { time: "00:00", speaker: professor || "Speaker", text: `Welcome to this session on ${lessonTitle}. Let's begin by reviewing the fundamental premises.` },
-        { time: "04:15", speaker: professor || "Speaker", text: "Notice how the initial conditions drastically influence the trajectory of our system." },
-        { time: "18:22", speaker: professor || "Speaker", text: "Pay close attention here: this proof frequently appears in examination questions." },
-        { time: "31:40", speaker: professor || "Speaker", text: "To summarize, our conclusions rely on three core principles which we will test in laboratory next week." }
-      ]
+    const recorder = recorderRef.current
+    if (!recorder) return
+    if (recorder.state === "recording") {
+      recorder.pause()
+      accumulatedRef.current += now() - startedAtRef.current
+      setIsPaused(true)
+      setLevels(FLAT_BARS)
+    } else if (recorder.state === "paused") {
+      startedAtRef.current = now()
+      recorder.resume()
+      setIsPaused(false)
     }
-
-    setCreatedLesson(newLesson)
-    onLessonCreated(newLesson)
-    setStep("done")
+    setElapsedMs(currentElapsed())
   }
 
-  const formatTime = (secs) => {
-    const mins = Math.floor(secs / 60)
-    const rem = secs % 60
-    return `${mins < 10 ? "0" : ""}${mins}:${rem < 10 ? "0" : ""}${rem}`
+  const stopRecording = () => {
+    const recorder = recorderRef.current
+    if (!recorder || recorder.state === "inactive") return
+    if (recorder.state === "recording") {
+      accumulatedRef.current += now() - startedAtRef.current
+    }
+    setElapsedMs(accumulatedRef.current)
+    setStep("saving")
+    recorder.stop() // saving continues in recorder.onstop
+  }
+
+  const handleFileChosen = (file) => {
+    setError(null)
+    if (!file) return
+    if (!file.type.startsWith("audio/") && !file.type.startsWith("video/")) {
+      setError("That file isn't an audio file. Choose an MP3, WAV, M4A or similar.")
+      return
+    }
+    setUploadFile(file)
+    if (!title.trim()) setTitle(file.name.replace(/\.[^.]+$/, ""))
+  }
+
+  const saveUpload = async () => {
+    if (!uploadFile) return
+    setStep("saving")
+    const seconds = await readFileDuration(uploadFile)
+    await saveLesson(uploadFile, seconds)
   }
 
   if (!isOpen) return null
+
+  const sourceButton = (id, Icon, label, hint) => (
+    <button
+      type="button"
+      onClick={() => { setAudioSource(id); setError(null) }}
+      className={`flex flex-col items-center justify-center p-3 rounded-xl border text-center transition-all ${
+        audioSource === id
+          ? "border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 ring-2 ring-indigo-500/20"
+          : "border-border hover:bg-muted/50 text-muted-foreground"
+      }`}
+    >
+      <Icon className="h-5 w-5 mb-1.5" />
+      <span className="text-xs font-semibold">{label}</span>
+      <span className="text-[10px] opacity-75">{hint}</span>
+    </button>
+  )
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in-0 duration-200">
@@ -275,22 +370,23 @@ export default function RecordLessonModal({ isOpen, onClose, onLessonCreated }) 
             </div>
             <div>
               <h2 className="font-semibold text-base text-foreground">
-                {step === "setup" && "New Lesson Recording Studio"}
-                {step === "recording" && "Live Recording in Progress"}
-                {step === "processing" && "AI Transcribing & Generating Notes..."}
-                {step === "done" && "Lesson Processed Successfully!"}
+                {step === "setup" && "Record a New Lesson"}
+                {step === "recording" && (isPaused ? "Recording Paused" : "Recording…")}
+                {step === "saving" && "Saving Your Recording…"}
+                {step === "done" && "Lesson Saved"}
               </h2>
               <p className="text-xs text-muted-foreground">
-                {step === "setup" && "Configure your lesson details and pick note formats."}
-                {step === "recording" && "Audio stream is being captured and transcribed live."}
-                {step === "processing" && "Whisper AI transcription & multi-format note generation."}
-                {step === "done" && "Your notes and summaries are ready to study."}
+                {step === "setup" && "Choose where the audio comes from and name your lesson."}
+                {step === "recording" && "Keep this tab open until you press Stop & Save."}
+                {step === "saving" && "This only takes a moment."}
+                {step === "done" && "Your recording is in your lesson library."}
               </p>
             </div>
           </div>
           <button
             onClick={handleModalClose}
-            className="text-muted-foreground hover:text-foreground p-1 rounded-lg hover:bg-muted transition-colors"
+            disabled={step === "saving"}
+            className="text-muted-foreground hover:text-foreground p-1 rounded-lg hover:bg-muted transition-colors disabled:opacity-40"
           >
             <X className="h-5 w-5" />
           </button>
@@ -298,65 +394,36 @@ export default function RecordLessonModal({ isOpen, onClose, onLessonCreated }) 
 
         {/* Modal Content */}
         <div className="p-6 overflow-y-auto space-y-6">
+          {error && (
+            <div className="flex items-start gap-2.5 p-3 rounded-xl border border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-200 text-sm">
+              <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
           {/* STEP 1: SETUP */}
           {step === "setup" && (
             <div className="space-y-5">
-              {/* Audio Source Selector */}
               <div>
                 <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground block mb-2">
-                  Select Audio Input Source
+                  Audio Source
                 </label>
                 <div className="grid grid-cols-3 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setAudioSource("mic")}
-                    className={`flex flex-col items-center justify-center p-3 rounded-xl border text-center transition-all ${
-                      audioSource === "mic"
-                        ? "border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 ring-2 ring-indigo-500/20"
-                        : "border-border hover:bg-muted/50 text-muted-foreground"
-                    }`}
-                  >
-                    <Mic className="h-5 w-5 mb-1.5" />
-                    <span className="text-xs font-semibold">Microphone</span>
-                    <span className="text-[10px] opacity-75">In-person lecture</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setAudioSource("screen")}
-                    className={`flex flex-col items-center justify-center p-3 rounded-xl border text-center transition-all ${
-                      audioSource === "screen"
-                        ? "border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 ring-2 ring-indigo-500/20"
-                        : "border-border hover:bg-muted/50 text-muted-foreground"
-                    }`}
-                  >
-                    <Radio className="h-5 w-5 mb-1.5" />
-                    <span className="text-xs font-semibold">System / Tab</span>
-                    <span className="text-[10px] opacity-75">Zoom / Meet / Video</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setAudioSource("upload")}
-                    className={`flex flex-col items-center justify-center p-3 rounded-xl border text-center transition-all ${
-                      audioSource === "upload"
-                        ? "border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 ring-2 ring-indigo-500/20"
-                        : "border-border hover:bg-muted/50 text-muted-foreground"
-                    }`}
-                  >
-                    <Upload className="h-5 w-5 mb-1.5" />
-                    <span className="text-xs font-semibold">Upload Audio</span>
-                    <span className="text-[10px] opacity-75">MP3, WAV, M4A</span>
-                  </button>
+                  {sourceButton("mic", Mic, "Microphone", "In-person lecture")}
+                  {sourceButton("screen", Radio, "Browser Tab", "Zoom / Meet / Video")}
+                  {sourceButton("upload", Upload, "Upload Audio", "MP3, WAV, M4A")}
                 </div>
+                {audioSource === "screen" && (
+                  <p className="text-xs text-muted-foreground mt-2">
+                    Your browser will ask what to share. Pick the <strong>tab</strong> with the lesson and turn on{" "}
+                    <strong>&ldquo;Share tab audio&rdquo;</strong>. Works in Chrome and Edge.
+                  </p>
+                )}
               </div>
 
-              {/* Lesson Details */}
               <div className="space-y-3.5">
                 <div>
-                  <label className="text-xs font-semibold text-foreground block mb-1">
-                    Lesson Title <span className="text-red-500">*</span>
-                  </label>
+                  <label className="text-xs font-semibold text-foreground block mb-1">Lesson Title</label>
                   <Input
                     placeholder="e.g. Distributed Systems & Paxos Consensus"
                     value={title}
@@ -367,18 +434,14 @@ export default function RecordLessonModal({ isOpen, onClose, onLessonCreated }) 
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <div>
-                    <label className="text-xs font-semibold text-foreground block mb-1">
-                      Subject / Course
-                    </label>
+                    <label className="text-xs font-semibold text-foreground block mb-1">Subject / Course</label>
                     <select
                       value={subject}
                       onChange={(e) => setSubject(e.target.value)}
                       className="w-full h-10 rounded-lg border border-input bg-background px-3 py-1 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
                     >
                       {SUBJECTS.map((sub) => (
-                        <option key={sub} value={sub}>
-                          {sub}
-                        </option>
+                        <option key={sub} value={sub}>{sub}</option>
                       ))}
                     </select>
                   </div>
@@ -397,246 +460,157 @@ export default function RecordLessonModal({ isOpen, onClose, onLessonCreated }) 
                 </div>
               </div>
 
-              {/* Desired AI Note Format */}
-              <div>
-                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground block mb-2">
-                  Select Note Format to Generate
-                </label>
-                <div className="space-y-2">
-                  {NOTE_TYPES.map((noteType) => (
-                    <label
-                      key={noteType.id}
-                      onClick={() => setSelectedNoteType(noteType.id)}
-                      className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition-all ${
-                        selectedNoteType === noteType.id
-                          ? "border-indigo-600 bg-indigo-50/40 dark:bg-indigo-950/30 ring-1 ring-indigo-500/20"
-                          : "border-border hover:bg-muted/40"
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        name="noteType"
-                        checked={selectedNoteType === noteType.id}
-                        onChange={() => setSelectedNoteType(noteType.id)}
-                        className="mt-1 text-indigo-600 focus:ring-indigo-500"
-                      />
-                      <div className="flex-1 min-w-0">
-                        <div className="text-sm font-semibold text-foreground flex items-center gap-2">
-                          {noteType.label}
-                          {noteType.id === "all" && (
-                            <Badge variant="secondary" className="text-[10px] bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300">
-                              Recommended
-                            </Badge>
-                          )}
-                        </div>
-                        <div className="text-xs text-muted-foreground mt-0.5">{noteType.desc}</div>
-                      </div>
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              {/* Audio Upload Box (if upload selected) */}
               {audioSource === "upload" && (
-                <div className="border-2 border-dashed border-border rounded-xl p-6 text-center bg-muted/20 hover:bg-muted/40 transition-colors cursor-pointer">
-                  <Upload className="h-8 w-8 text-muted-foreground mx-auto mb-2" />
-                  <p className="text-sm font-medium text-foreground">Click to upload or drag audio recording here</p>
-                  <p className="text-xs text-muted-foreground mt-1">Supports MP3, WAV, M4A, AAC up to 500MB</p>
+                <div
+                  onClick={() => fileInputRef.current?.click()}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => { e.preventDefault(); handleFileChosen(e.dataTransfer.files?.[0]) }}
+                  className="border-2 border-dashed border-border rounded-xl p-6 text-center bg-muted/20 hover:bg-muted/40 transition-colors cursor-pointer"
+                >
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="audio/*,video/mp4,video/webm,.m4a"
+                    className="hidden"
+                    onChange={(e) => handleFileChosen(e.target.files?.[0])}
+                  />
+                  {uploadFile ? (
+                    <>
+                      <FileAudio className="h-8 w-8 text-indigo-600 mx-auto mb-2" />
+                      <p className="text-sm font-medium text-foreground truncate">{uploadFile.name}</p>
+                      <p className="text-xs text-muted-foreground mt-1">
+                        {(uploadFile.size / (1024 * 1024)).toFixed(1)} MB · click to choose a different file
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <Upload className="h-8 w-8 text-muted-foreground mx-auto mb-2" />
+                      <p className="text-sm font-medium text-foreground">Click to choose or drag an audio file here</p>
+                      <p className="text-xs text-muted-foreground mt-1">MP3, WAV, M4A, AAC, OGG or WebM</p>
+                    </>
+                  )}
                 </div>
               )}
+
+              <div className="flex justify-end pt-1">
+                {audioSource === "upload" ? (
+                  <Button
+                    onClick={saveUpload}
+                    disabled={!uploadFile}
+                    className="gap-2 h-10 px-5 bg-indigo-600 hover:bg-indigo-700 text-white"
+                  >
+                    <Upload className="h-4 w-4" />
+                    <span className="font-semibold">Save Lesson</span>
+                  </Button>
+                ) : (
+                  <Button
+                    onClick={startRecording}
+                    className="gap-2 h-10 px-5 bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-700 hover:to-rose-700 text-white shadow-md shadow-rose-500/25"
+                  >
+                    <Mic className="h-4 w-4" />
+                    <span className="font-semibold">Start Recording</span>
+                  </Button>
+                )}
+              </div>
             </div>
           )}
 
-          {/* STEP 2: ACTIVE RECORDING */}
+          {/* STEP 2: RECORDING */}
           {step === "recording" && (
             <div className="flex flex-col items-center justify-center py-6 space-y-6 text-center">
-              {/* Pulsing indicator */}
               <div className="relative flex items-center justify-center">
                 <span className={`absolute inline-flex h-20 w-20 rounded-full bg-red-500/20 ${isPaused ? "" : "animate-ping"}`}></span>
-                <div className="h-14 w-14 rounded-full bg-red-600 text-white flex items-center justify-center shadow-lg shadow-red-500/40">
-                  <Mic className="h-7 w-7" />
+                <div className={`h-14 w-14 rounded-full text-white flex items-center justify-center shadow-lg ${isPaused ? "bg-amber-500 shadow-amber-500/40" : "bg-red-600 shadow-red-500/40"}`}>
+                  {audioSource === "screen" ? <Radio className="h-7 w-7" /> : <Mic className="h-7 w-7" />}
                 </div>
               </div>
 
-              {/* Timer & Status */}
               <div>
                 <div className="text-4xl font-mono font-bold tracking-tight text-foreground">
-                  {formatTime(secondsElapsed)}
+                  {formatDuration(elapsedMs / 1000)}
                 </div>
                 <div className="flex items-center justify-center gap-2 mt-2">
                   <span className={`h-2.5 w-2.5 rounded-full ${isPaused ? "bg-amber-500" : "bg-red-500 animate-pulse"}`}></span>
                   <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                    {isPaused ? "Recording Paused" : "Live Recording Active"}
+                    {isPaused ? "Paused" : "Recording"}
                   </span>
                 </div>
                 <p className="text-xs text-muted-foreground mt-1">
-                  Topic: <strong className="text-foreground">{title || "Untitled Lecture"}</strong> ({subject})
+                  <strong className="text-foreground">{title.trim() || "Untitled lesson"}</strong> ({subject})
                 </p>
               </div>
 
-              {/* Live Waveform visualizer */}
+              {/* Live level meter: moves with the actual sound */}
               <div className="w-full max-w-md h-16 bg-muted/40 rounded-xl p-3 flex items-center justify-center gap-1.5 border border-border overflow-hidden">
-                {waveformBars.map((height, i) => (
+                {levels.map((height, i) => (
                   <div
                     key={i}
-                    style={{ height: isPaused ? "6px" : `${height}px` }}
-                    className="w-1.5 bg-gradient-to-t from-red-600 to-indigo-600 rounded-full transition-all duration-100"
+                    style={{ height: `${height}px` }}
+                    className="w-1.5 bg-gradient-to-t from-red-600 to-indigo-600 rounded-full transition-all duration-75"
                   />
                 ))}
               </div>
+              <p className="text-[11px] text-muted-foreground -mt-3">
+                If the bars don&apos;t move when someone speaks, the wrong microphone may be selected.
+              </p>
 
-              {/* Live Speech Recognition Ticker */}
-              <div className="w-full max-w-lg bg-card border border-border/80 rounded-xl p-3 text-left">
-                <div className="text-[11px] font-semibold text-muted-foreground flex items-center gap-1 mb-1.5">
-                  <Sparkles className="h-3 w-3 text-indigo-500" />
-                  Live Whisper Speech Recognition Stream:
-                </div>
-                <div className="space-y-1 max-h-24 overflow-y-auto text-xs text-foreground/80 font-mono">
-                  {simulatedTranscript.map((line, idx) => (
-                    <div key={idx} className="leading-snug opacity-90 animate-in fade-in-50">
-                      {line}
-                    </div>
-                  ))}
-                  {!isPaused && (
-                    <div className="flex items-center gap-1 text-indigo-600 dark:text-indigo-400">
-                      <span className="h-1.5 w-1.5 bg-current rounded-full animate-ping"></span>
-                      <span className="italic text-[11px]">Transcribing speech stream in real time...</span>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Recording Controls */}
               <div className="flex items-center gap-3 pt-2">
-                <Button
-                  onClick={togglePause}
-                  variant="outline"
-                  size="sm"
-                  className="gap-2 h-10 px-4"
-                >
+                <Button onClick={togglePause} variant="outline" size="sm" className="gap-2 h-10 px-4">
                   {isPaused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
-                  <span>{isPaused ? "Resume Recording" : "Pause"}</span>
+                  <span>{isPaused ? "Resume" : "Pause"}</span>
                 </Button>
 
                 <Button
-                  onClick={stopAndProcess}
+                  onClick={stopRecording}
                   size="sm"
                   className="gap-2 h-10 px-5 bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-700 hover:to-rose-700 text-white shadow-md shadow-rose-500/25"
                 >
                   <Square className="h-4 w-4 fill-white" />
-                  <span className="font-semibold">Finish & Generate AI Notes</span>
+                  <span className="font-semibold">Stop & Save</span>
                 </Button>
               </div>
             </div>
           )}
 
-          {/* STEP 3: PROCESSING */}
-          {step === "processing" && (
-            <div className="flex flex-col items-center justify-center py-10 space-y-6 text-center">
-              <div className="relative">
-                <div className="h-16 w-16 rounded-2xl bg-indigo-600/10 text-indigo-600 flex items-center justify-center">
-                  <Sparkles className="h-8 w-8 animate-spin [animation-duration:4s]" />
-                </div>
-              </div>
-
-              <div className="space-y-2 max-w-sm">
-                <h3 className="font-bold text-lg text-foreground">AI Intelligence Engine at Work</h3>
-                <p className="text-xs text-muted-foreground leading-relaxed">
-                  Whisper model is transcribing speech, identifying key formulas, generating executive summaries, and compiling your Cornell notes & flashcards.
-                </p>
-              </div>
-
-              {/* Progress bar */}
-              <div className="w-full max-w-md space-y-2">
-                <div className="h-2.5 w-full bg-muted rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-gradient-to-r from-indigo-600 to-violet-600 transition-all duration-300 rounded-full"
-                    style={{ width: `${processingProgress}%` }}
-                  />
-                </div>
-                <div className="flex justify-between text-xs text-muted-foreground">
-                  <span>
-                    {processingProgress < 30 && "Speech transcription & diarization..."}
-                    {processingProgress >= 30 && processingProgress < 70 && "Extracting key concepts & formulas..."}
-                    {processingProgress >= 70 && "Compiling Cornell notes & study deck..."}
-                  </span>
-                  <span className="font-mono font-medium">{processingProgress}%</span>
-                </div>
-              </div>
+          {/* STEP 3: SAVING */}
+          {step === "saving" && (
+            <div className="flex flex-col items-center justify-center py-12 space-y-4 text-center">
+              <Loader2 className="h-10 w-10 text-indigo-600 animate-spin" />
+              <p className="text-sm text-muted-foreground">Saving your recording…</p>
             </div>
           )}
 
           {/* STEP 4: DONE */}
-          {step === "done" && createdLesson && (
-            <div className="flex flex-col items-center justify-center py-6 space-y-6 text-center">
-              <div className="h-14 w-14 rounded-full bg-emerald-500/10 text-emerald-600 flex items-center justify-center">
-                <CheckCircle2 className="h-8 w-8" />
+          {step === "done" && savedLesson && (
+            <div className="space-y-5">
+              <div className="flex items-center gap-3 p-4 rounded-xl border border-emerald-200 bg-emerald-50 dark:border-emerald-900 dark:bg-emerald-950/40">
+                <CheckCircle2 className="h-6 w-6 text-emerald-600 shrink-0" />
+                <div className="min-w-0">
+                  <p className="font-semibold text-sm text-foreground truncate">{savedLesson.title}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {savedLesson.duration} · {savedLesson.subject}
+                  </p>
+                </div>
               </div>
 
-              <div className="space-y-1.5 max-w-md">
-                <h3 className="text-xl font-bold text-foreground">Lesson Ready!</h3>
-                <p className="text-xs text-muted-foreground">
-                  <strong>{createdLesson.title}</strong> has been saved to your library with full AI notes, flashcards, quiz, and transcript.
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">
+                  Listen back
                 </p>
+                <AudioPlayer blob={savedBlob} title={savedLesson.title} />
               </div>
 
-              {/* Quick stats generated */}
-              <div className="grid grid-cols-4 gap-2 w-full max-w-md">
-                <div className="bg-muted/40 p-2.5 rounded-xl border border-border">
-                  <div className="text-xs text-muted-foreground">Duration</div>
-                  <div className="text-sm font-bold text-foreground">{createdLesson.duration}</div>
-                </div>
-                <div className="bg-muted/40 p-2.5 rounded-xl border border-border">
-                  <div className="text-xs text-muted-foreground">Cornell</div>
-                  <div className="text-sm font-bold text-foreground">Ready</div>
-                </div>
-                <div className="bg-muted/40 p-2.5 rounded-xl border border-border">
-                  <div className="text-xs text-muted-foreground">Flashcards</div>
-                  <div className="text-sm font-bold text-foreground">{createdLesson.flashcards.length} Cards</div>
-                </div>
-                <div className="bg-muted/40 p-2.5 rounded-xl border border-border">
-                  <div className="text-xs text-muted-foreground">Quiz Qs</div>
-                  <div className="text-sm font-bold text-foreground">{createdLesson.quiz.length} Qs</div>
-                </div>
-              </div>
+              <p className="text-xs text-muted-foreground">
+                Recordings are saved in this browser on this computer. AI notes will appear here once transcription is added.
+              </p>
 
-              <div className="pt-2 flex gap-3">
-                <Button
-                  onClick={handleModalClose}
-                  className="bg-indigo-600 hover:bg-indigo-700 text-white gap-2"
-                >
-                  <BookOpen className="h-4 w-4" />
-                  <span>View in Lecture Library</span>
-                </Button>
+              <div className="flex justify-end gap-2.5">
+                <Button variant="outline" onClick={resetState}>Record Another</Button>
+                <Button onClick={handleModalClose} className="bg-indigo-600 hover:bg-indigo-700 text-white">Done</Button>
               </div>
             </div>
           )}
         </div>
-
-        {/* Modal Footer (only for setup) */}
-        {step === "setup" && (
-          <div className="flex items-center justify-between px-6 py-4 border-t border-border bg-muted/20">
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={handleModalClose}
-              className="text-xs"
-            >
-              Cancel
-            </Button>
-
-            <Button
-              type="button"
-              onClick={startRecording}
-              className="gap-2 bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-700 hover:to-rose-700 text-white shadow-md shadow-rose-500/20"
-            >
-              <Mic className="h-4 w-4" />
-              <span>
-                {audioSource === "upload" ? "Process Audio File with AI" : "Start Live Recording"}
-              </span>
-            </Button>
-          </div>
-        )}
       </div>
     </div>
   )

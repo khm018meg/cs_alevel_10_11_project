@@ -25,6 +25,7 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
+import AudioPlayer from "@/components/lessons/AudioPlayer"
 
 export default function LessonViewerModal({ lesson, isOpen, onClose }) {
   const [activeTab, setActiveTab] = useState("summary") // 'summary' | 'cornell' | 'flashcards' | 'quiz' | 'transcript'
@@ -38,11 +39,10 @@ export default function LessonViewerModal({ lesson, isOpen, onClose }) {
   // Quiz state
   const [selectedAnswers, setSelectedAnswers] = useState({}) // { [qIdx]: selectedOptionIdx }
 
-  // Audio preview simulation state
-  const [isPlayingAudio, setIsPlayingAudio] = useState(false)
-  const [audioProgress, setAudioProgress] = useState(25)
-
   if (!isOpen || !lesson) return null
+
+  // Lessons only have notes once real AI transcription exists
+  const hasNotes = !!(lesson.summary && lesson.cornellNotes)
 
   const handleCopyNotes = () => {
     let text = `# ${lesson.title}\n\n`
@@ -125,6 +125,7 @@ export default function LessonViewerModal({ lesson, isOpen, onClose }) {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              {hasNotes && (<>
               <Button
                 variant="outline"
                 size="sm"
@@ -144,6 +145,7 @@ export default function LessonViewerModal({ lesson, isOpen, onClose }) {
                 <Download className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Export .MD</span>
               </Button>
+              </>)}
 
               <button
                 onClick={onClose}
@@ -154,42 +156,15 @@ export default function LessonViewerModal({ lesson, isOpen, onClose }) {
             </div>
           </div>
 
-          {/* Mini Audio Bar Player */}
-          <div className="flex items-center gap-3 bg-card px-3.5 py-2 rounded-xl border border-border/80 shadow-xs">
-            <button
-              onClick={() => setIsPlayingAudio(!isPlayingAudio)}
-              className="h-7 w-7 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white flex items-center justify-center shrink-0 transition-transform active:scale-95"
-            >
-              {isPlayingAudio ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 ml-0.5" />}
-            </button>
-            <div className="flex-1 flex items-center gap-2">
-              <span className="text-[11px] font-mono text-muted-foreground">
-                {isPlayingAudio ? "12:45" : "00:00"}
-              </span>
-              <div
-                className="flex-1 h-2 bg-muted rounded-full overflow-hidden cursor-pointer"
-                onClick={(e) => {
-                  const rect = e.currentTarget.getBoundingClientRect()
-                  const pct = Math.round(((e.clientX - rect.left) / rect.width) * 100)
-                  setAudioProgress(pct)
-                }}
-              >
-                <div
-                  className="h-full bg-indigo-600 rounded-full transition-all"
-                  style={{ width: `${audioProgress}%` }}
-                />
-              </div>
-              <span className="text-[11px] font-mono text-muted-foreground">
-                {lesson.duration}
-              </span>
-            </div>
-            <div className="hidden sm:flex items-center gap-1 text-[11px] text-muted-foreground">
-              <Volume2 className="h-3.5 w-3.5" />
-              <span>1.0x</span>
-            </div>
-          </div>
+          {/* Audio Player */}
+          {lesson.audioId ? (
+            <AudioPlayer audioId={lesson.audioId} title={lesson.title} />
+          ) : (
+            <p className="text-xs text-muted-foreground">No recording saved for this lesson.</p>
+          )}
 
-          {/* Tab Navigation */}
+          {/* Tab Navigation (only for lessons with AI notes) */}
+          {hasNotes && (
           <div className="flex items-center gap-1 sm:gap-2 overflow-x-auto pt-1 no-scrollbar border-t border-border/50">
             <button
               onClick={() => setActiveTab("summary")}
@@ -251,10 +226,25 @@ export default function LessonViewerModal({ lesson, isOpen, onClose }) {
               <span>Full Transcript</span>
             </button>
           </div>
+          )}
         </div>
 
         {/* Tab Content Body */}
         <div className="flex-1 overflow-y-auto p-6">
+          {!hasNotes && (
+            <div className="max-w-md mx-auto text-center py-16 space-y-3">
+              <div className="h-12 w-12 rounded-2xl bg-indigo-100 text-indigo-600 dark:bg-indigo-950 dark:text-indigo-300 flex items-center justify-center mx-auto">
+                <Sparkles className="h-6 w-6" />
+              </div>
+              <h3 className="font-bold text-base text-foreground">No AI notes yet</h3>
+              <p className="text-sm text-muted-foreground">
+                This lesson has its recording, but notes, flashcards and quizzes need real AI transcription,
+                which hasn&apos;t been added to LessonLink yet. Once it is, they&apos;ll appear here.
+              </p>
+            </div>
+          )}
+
+          {hasNotes && (<>
           {/* TAB 1: SUMMARY */}
           {activeTab === "summary" && (
             <div className="space-y-6 max-w-3xl mx-auto">
@@ -580,6 +570,7 @@ export default function LessonViewerModal({ lesson, isOpen, onClose }) {
               </div>
             </div>
           )}
+          </>)}
         </div>
       </div>
     </div>

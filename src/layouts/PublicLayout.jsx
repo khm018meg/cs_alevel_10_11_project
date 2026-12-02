@@ -22,7 +22,7 @@ export default function PublicLayout() {
             </div>
             <div className="flex flex-col">
               <span className="leading-tight flex items-center gap-1.5 font-extrabold text-foreground tracking-tight text-lg">
-                Lectura<span className="text-indigo-600 dark:text-indigo-400">AI</span>
+                Lesson<span className="text-indigo-600 dark:text-indigo-400">Link</span>
                 <span className="text-[10px] uppercase font-semibold px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
                   Beta
                 </span>
@@ -82,7 +82,7 @@ export default function PublicLayout() {
                 <div className="h-7 w-7 rounded-lg bg-indigo-600 text-white flex items-center justify-center">
                   <Mic className="h-4 w-4" />
                 </div>
-                <span>Lectura AI</span>
+                <span>LessonLink</span>
               </div>
               <p className="text-xs text-muted-foreground leading-relaxed">
                 Transform any lecture, meeting, or audio recording into structured Cornell notes, flashcards, executive summaries, and practice quizzes in seconds.
@@ -122,7 +122,7 @@ export default function PublicLayout() {
           </div>
 
           <div className="pt-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs">
-            <p>© {new Date().getFullYear()} Lectura AI. All rights reserved.</p>
+            <p>© {new Date().getFullYear()} LessonLink. All rights reserved.</p>
             <div className="flex items-center gap-4">
               <span>Privacy Policy</span>
               <span>•</span>

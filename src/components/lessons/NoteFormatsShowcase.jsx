@@ -117,7 +117,7 @@ export default function NoteFormatsShowcase() {
             One Lecture. <span className="text-transparent bg-clip-text bg-gradient-to-r from-indigo-600 to-violet-600">Every Study Style.</span>
           </h2>
           <p className="text-muted-foreground text-sm sm:text-base leading-relaxed">
-            Different brains learn differently. Lectura AI turns your recording into whichever study system matches your workflow — switch between formats anytime.
+            Different brains learn differently. LessonLink turns your recording into whichever study system matches your workflow — switch between formats anytime.
           </p>
         </div>
 
