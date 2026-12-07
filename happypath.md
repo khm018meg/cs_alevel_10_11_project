@@ -1,5 +1,7 @@
 # LessonLink — Happy Path
 
+
+LessonLink records every one-to-one lesson, gives the student notes afterwards, and sends parents a monthly report on their child's progress, with no extra work for teachers
 LessonLink records lessons and turns them into study material: a transcript, a summary, Cornell notes,
 flashcards, a quiz and a printable lesson report. Students choose their subjects and can add their
 textbook, so the notes point to the pages the teacher mentions ("open page 42").
