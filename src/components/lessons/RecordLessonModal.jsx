@@ -641,7 +641,10 @@ export default function RecordLessonModal({ isOpen, onClose, onLessonCreated }) 
               </div>
 
               <p className="text-xs text-muted-foreground">
-                Saved to your account, so you can play it from any browser after logging in. AI notes will appear here once transcription is added.
+                Saved to your account, so you can play it from any browser after logging in.{" "}
+                {savedLesson.processingStatus === "queued"
+                  ? "AI notes are being made now. They'll appear in your library in a few minutes."
+                  : "Open the lesson from your library to generate AI notes."}
               </p>
 
               <div className="flex justify-end gap-2.5">

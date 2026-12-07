@@ -1,0 +1,60 @@
+import { Link, useNavigate } from "react-router-dom"
+import { LogIn, LogOut } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { useAuth } from "@/hooks/useAuth"
+
+/**
+ * The account area for page headers:
+ * - logged out: a "Log in" button
+ * - logged in:  your initial + name (links to your workspace) and a "Log out" button
+ */
+export default function HeaderAccount() {
+  const { user, isLoading, logout } = useAuth()
+  const navigate = useNavigate()
+
+  // While a saved login is being checked, show nothing (avoids "Log in" flashing up)
+  if (isLoading) return <div className="w-20" aria-hidden />
+
+  if (!user) {
+    return (
+      <Button asChild variant="ghost" size="sm" className="gap-1.5">
+        <Link to="/login">
+          <LogIn className="h-4 w-4" />
+          <span>Log in</span>
+        </Link>
+      </Button>
+    )
+  }
+
+  const handleLogout = () => {
+    logout()
+    navigate("/", { replace: true })
+  }
+
+  return (
+    <div className="flex items-center gap-1">
+      <Link
+        to="/app"
+        title={`${user.username} (${user.email})`}
+        className="flex items-center gap-2 rounded-full pl-1 pr-2.5 py-1 hover:bg-muted transition-colors"
+      >
+        <span className="h-7 w-7 rounded-full bg-gradient-to-br from-violet-600 to-sky-500 text-white text-xs font-bold flex items-center justify-center">
+          {user.username.charAt(0).toUpperCase()}
+        </span>
+        <span className="hidden md:inline text-sm font-semibold text-foreground max-w-[10rem] truncate">
+          {user.username}
+        </span>
+      </Link>
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={handleLogout}
+        className="gap-1.5 text-muted-foreground hover:text-foreground"
+        title="Log out"
+      >
+        <LogOut className="h-4 w-4" />
+        <span className="hidden sm:inline">Log out</span>
+      </Button>
+    </div>
+  )
+}

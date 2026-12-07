@@ -1,6 +1,7 @@
 import { Link, Outlet } from "react-router-dom"
 import { Button } from "@/components/ui/button"
 import { Sparkles, Mic, BookOpen, Layers, HelpCircle } from "lucide-react"
+import HeaderAccount from "@/components/auth/HeaderAccount"
 
 export default function PublicLayout() {
   const handleOpenRecorder = () => {
@@ -49,9 +50,7 @@ export default function PublicLayout() {
             </a>
           </nav>
 
-          <Button asChild variant="ghost" size="sm">
-            <Link to="/login">Log in</Link>
-          </Button>
+          <HeaderAccount />
           {/* Header Action Buttons */}
           <div className="flex items-center gap-2.5 shrink-0">
             <Button

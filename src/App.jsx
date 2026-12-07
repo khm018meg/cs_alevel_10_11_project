@@ -5,6 +5,7 @@ import PublicLayout from "@/layouts/PublicLayout"
 import AppLayout from "@/layouts/AppLayout"
 import LandingPage from "@/pages/LandingPage"
 import LoginPage from "@/pages/LoginPage"
+import LessonReportPage from "@/pages/LessonReportPage"
 import DashboardPage from "@/pages/DashboardPage"
 import ComponentsPage from "@/pages/ComponentsPage"
 
@@ -24,6 +25,9 @@ export default function App() {
 
           {/* Application Dashboard Layout: only for logged-in users */}
           <Route element={<ProtectedRoute />}>
+            {/* Printable one-lesson report (full page, no header, so it prints cleanly) */}
+            <Route path="/lessons/:id/report" element={<LessonReportPage />} />
+
             <Route path="/app" element={<AppLayout />}>
               <Route index element={<Navigate to="/app/dashboard" replace />} />
               <Route path="dashboard" element={<DashboardPage />} />

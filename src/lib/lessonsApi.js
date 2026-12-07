@@ -27,3 +27,22 @@ export function formatDuration(totalSeconds) {
   const sec = String(s % 60).padStart(2, "0")
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`
 }
+
+export const getLesson = (id) => apiFetch(`/lessons/${id}`)
+
+/** Starts making (or re-making) AI notes for a lesson. Returns the lesson with processingStatus "queued". */
+export const generateNotes = (id) => apiFetch(`/lessons/${id}/notes`, { method: "POST" })
+
+/** { mode: "real" | "test" | "off" } */
+export const getAiStatus = () => apiFetch("/ai/status")
+
+// While notes are being made, a lesson's processingStatus is one of these
+export const NOTES_BUSY_STATUSES = ["queued", "transcribing", "writing_notes"]
+export const isNotesBusy = (lesson) => NOTES_BUSY_STATUSES.includes(lesson?.processingStatus)
+export const hasNotes = (lesson) => !!(lesson?.summary && lesson?.cornellNotes)
+
+export const NOTES_STEP_LABELS = {
+  queued: "Getting ready…",
+  transcribing: "Transcribing the recording…",
+  writing_notes: "Writing notes, flashcards and quiz…",
+}

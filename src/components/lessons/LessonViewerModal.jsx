@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { Link } from "react-router-dom"
 import {
   X,
   FileText,
@@ -21,13 +22,19 @@ import {
   BookmarkCheck,
   CheckCircle2,
   XCircle,
-  Share2
+  Share2,
+  ClipboardList,
+  RefreshCw,
+  Loader2,
+  FlaskConical
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import AudioPlayer from "@/components/lessons/AudioPlayer"
+import { NotesStatusPanel } from "@/components/lessons/NotesStatus"
+import { generateNotes, isNotesBusy, NOTES_STEP_LABELS, hasNotes as lessonHasNotes } from "@/lib/lessonsApi"
 
-export default function LessonViewerModal({ lesson, isOpen, onClose }) {
+export default function LessonViewerModal({ lesson, isOpen, onClose, onLessonUpdated }) {
   const [activeTab, setActiveTab] = useState("summary") // 'summary' | 'cornell' | 'flashcards' | 'quiz' | 'transcript'
   const [copied, setCopied] = useState(false)
 
@@ -39,10 +46,29 @@ export default function LessonViewerModal({ lesson, isOpen, onClose }) {
   // Quiz state
   const [selectedAnswers, setSelectedAnswers] = useState({}) // { [qIdx]: selectedOptionIdx }
 
+  // AI notes: starting / re-making them
+  const [isStarting, setIsStarting] = useState(false)
+  const [startError, setStartError] = useState(null)
+
   if (!isOpen || !lesson) return null
 
-  // Lessons only have notes once real AI transcription exists
-  const hasNotes = !!(lesson.summary && lesson.cornellNotes)
+  // Lessons have notes once the AI has processed the recording
+  const hasNotes = lessonHasNotes(lesson)
+  const isBusy = isNotesBusy(lesson)
+
+  const handleGenerate = async () => {
+    if (hasNotes && !confirm("Make new notes for this lesson? The current notes, flashcards, quiz and report will be replaced.")) return
+    setIsStarting(true)
+    setStartError(null)
+    try {
+      const updated = await generateNotes(lesson.id)
+      onLessonUpdated?.(updated)
+    } catch (err) {
+      setStartError(err.message)
+    } finally {
+      setIsStarting(false)
+    }
+  }
 
   const handleCopyNotes = () => {
     let text = `# ${lesson.title}\n\n`
@@ -126,6 +152,23 @@ export default function LessonViewerModal({ lesson, isOpen, onClose }) {
 
             <div className="flex items-center gap-2 shrink-0">
               {hasNotes && (<>
+              <Button asChild size="sm" className="gap-1.5 text-xs h-8 bg-indigo-600 hover:bg-indigo-700 text-white">
+                <Link to={`/lessons/${lesson.id}/report`}>
+                  <ClipboardList className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Report</span>
+                </Link>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleGenerate}
+                disabled={isBusy || isStarting}
+                className="gap-1.5 text-xs h-8"
+                title="Make new notes from the recording"
+              >
+                {isBusy || isStarting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                <span className="hidden md:inline">Regenerate</span>
+              </Button>
               <Button
                 variant="outline"
                 size="sm"
@@ -155,6 +198,24 @@ export default function LessonViewerModal({ lesson, isOpen, onClose }) {
               </button>
             </div>
           </div>
+
+          {hasNotes && lesson.notesTestMode && (
+            <div className="flex items-center gap-2 text-xs px-3 py-2 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-200 dark:border-amber-900">
+              <FlaskConical className="h-3.5 w-3.5 shrink-0" />
+              These are sample notes from test mode, not real AI notes. Add your API keys and click Regenerate.
+            </div>
+          )}
+          {hasNotes && (isBusy || startError) && (
+            <div className="flex items-center gap-2 text-xs px-3 py-2 rounded-lg bg-indigo-50 text-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-200">
+              {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" /> : null}
+              {isBusy ? `Making new notes: ${NOTES_STEP_LABELS[lesson.processingStatus]}` : startError}
+            </div>
+          )}
+          {hasNotes && !isBusy && lesson.processingStatus === "failed" && (
+            <div className="text-xs px-3 py-2 rounded-lg bg-rose-50 text-rose-800 dark:bg-rose-950/40 dark:text-rose-200">
+              Making new notes failed: {lesson.processingError} These are the previous notes.
+            </div>
+          )}
 
           {/* Audio Player */}
           {lesson.hasAudio ? (
@@ -232,16 +293,12 @@ export default function LessonViewerModal({ lesson, isOpen, onClose }) {
         {/* Tab Content Body */}
         <div className="flex-1 overflow-y-auto p-6">
           {!hasNotes && (
-            <div className="max-w-md mx-auto text-center py-16 space-y-3">
-              <div className="h-12 w-12 rounded-2xl bg-indigo-100 text-indigo-600 dark:bg-indigo-950 dark:text-indigo-300 flex items-center justify-center mx-auto">
-                <Sparkles className="h-6 w-6" />
-              </div>
-              <h3 className="font-bold text-base text-foreground">No AI notes yet</h3>
-              <p className="text-sm text-muted-foreground">
-                This lesson has its recording, but notes, flashcards and quizzes need real AI transcription,
-                which hasn&apos;t been added to LessonLink yet. Once it is, they&apos;ll appear here.
-              </p>
-            </div>
+            <NotesStatusPanel
+              lesson={lesson}
+              onGenerate={handleGenerate}
+              isStarting={isStarting}
+              startError={startError}
+            />
           )}
 
           {hasNotes && (<>
@@ -538,9 +595,9 @@ export default function LessonViewerModal({ lesson, isOpen, onClose }) {
             <div className="max-w-2xl mx-auto space-y-4">
               <div className="flex items-center justify-between border-b border-border pb-3">
                 <div>
-                  <h3 className="font-bold text-base text-foreground">Time-Synchronized Transcript</h3>
+                  <h3 className="font-bold text-base text-foreground">Transcript</h3>
                   <p className="text-xs text-muted-foreground">
-                    Whisper AI transcription with speaker diarization.
+                    Made by speech recognition, so it may contain mistakes. Times are approximate.
                   </p>
                 </div>
                 <Badge variant="outline" className="text-xs">
@@ -558,9 +615,11 @@ export default function LessonViewerModal({ lesson, isOpen, onClose }) {
                       {item.time}
                     </span>
                     <div className="space-y-0.5 flex-1 min-w-0">
-                      <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400 block">
-                        {item.speaker}
-                      </span>
+                      {item.speaker && (
+                        <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400 block">
+                          {item.speaker}
+                        </span>
+                      )}
                       <p className="text-xs text-foreground/90 leading-relaxed">
                         {item.text}
                       </p>

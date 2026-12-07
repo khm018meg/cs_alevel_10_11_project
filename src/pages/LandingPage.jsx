@@ -20,7 +20,6 @@ import {
   User,
   Volume2,
   ChevronRight,
-  Headphones,
   Loader2,
   AlertCircle,
   LogIn,
@@ -33,7 +32,10 @@ import LessonViewerModal from "@/components/lessons/LessonViewerModal"
 import NoteFormatsShowcase from "@/components/lessons/NoteFormatsShowcase"
 import AudioPlayer from "@/components/lessons/AudioPlayer"
 import { useAuth } from "@/hooks/useAuth"
-import { listLessons, deleteLesson } from "@/lib/lessonsApi"
+import { listLessons, deleteLesson, isNotesBusy } from "@/lib/lessonsApi"
+import { NotesStatusBadge } from "@/components/lessons/NotesStatus"
+
+const REFRESH_WHILE_PROCESSING_MS = 4000
 
 const SUBJECT_FILTERS = [
   "All",
@@ -54,7 +56,7 @@ export default function LandingPage() {
 
   // Modal states
   const [isRecordModalOpen, setIsRecordModalOpen] = useState(false)
-  const [selectedLessonForViewer, setSelectedLessonForViewer] = useState(null)
+  const [selectedLessonId, setSelectedLessonId] = useState(null)
 
   // Filters & Search
   const [searchQuery, setSearchQuery] = useState("")
@@ -74,6 +76,20 @@ export default function LandingPage() {
   }, [user, reloadKey])
 
   const lessons = user && library.userId === user.id ? library.items : []
+  // The open lesson always comes from the latest list, so new notes show up in it automatically
+  const selectedLesson = lessons.find((l) => l.id === selectedLessonId) || null
+  const anyProcessing = lessons.some(isNotesBusy)
+
+  // While any lesson's notes are being made, check for updates every few seconds
+  useEffect(() => {
+    if (!user || !anyProcessing) return
+    const timer = setInterval(() => {
+      listLessons()
+        .then((items) => setLibrary((lib) => (lib.userId === user.id ? { ...lib, items, error: null } : lib)))
+        .catch(() => {}) // a missed check is fine; the next one will try again
+    }, REFRESH_WHILE_PROCESSING_MS)
+    return () => clearInterval(timer)
+  }, [user, anyProcessing])
   const isLibraryLoading = authLoading || (!!user && library.userId !== user.id)
   const libraryError = user && library.userId === user.id ? library.error : null
 
@@ -102,6 +118,10 @@ export default function LandingPage() {
     setLibrary((lib) => ({ ...lib, items: [newLesson, ...lib.items] }))
   }
 
+  const handleLessonUpdated = (updated) => {
+    setLibrary((lib) => ({ ...lib, items: lib.items.map((l) => (l.id === updated.id ? updated : l)) }))
+  }
+
   const handleDeleteLesson = async (id, e) => {
     e.stopPropagation()
     if (!confirm("Delete this lesson and its recording? This can't be undone.")) return
@@ -113,7 +133,7 @@ export default function LandingPage() {
     }
     setLibrary((lib) => ({ ...lib, items: lib.items.filter((l) => l.id !== id) }))
     if (playingLessonId === id) setPlayingLessonId(null)
-    if (selectedLessonForViewer?.id === id) setSelectedLessonForViewer(null)
+    if (selectedLessonId === id) setSelectedLessonId(null)
   }
 
   // Filtered lessons
@@ -343,7 +363,7 @@ export default function LandingPage() {
               return (
                 <div
                   key={lesson.id}
-                  onClick={() => setSelectedLessonForViewer(lesson)}
+                  onClick={() => setSelectedLessonId(lesson.id)}
                   className="group relative rounded-2xl border border-border bg-card p-6 shadow-xs hover:shadow-lg hover:border-indigo-500/50 transition-all duration-200 cursor-pointer flex flex-col justify-between"
                 >
                   <div className="space-y-4">
@@ -440,9 +460,7 @@ export default function LandingPage() {
                       </span>
                     </div>
                     ) : (
-                      <span className="text-[11px] px-2 py-0.5 rounded-md bg-muted text-muted-foreground font-medium flex items-center gap-1">
-                        <Headphones className="h-3 w-3" /> Audio only · AI notes coming soon
-                      </span>
+                      <NotesStatusBadge lesson={lesson} />
                     )}
 
                     <Button
@@ -596,10 +614,11 @@ export default function LandingPage() {
       />
 
       <LessonViewerModal
-        key={selectedLessonForViewer?.id}
-        lesson={selectedLessonForViewer}
-        isOpen={!!selectedLessonForViewer}
-        onClose={() => setSelectedLessonForViewer(null)}
+        key={selectedLesson?.id}
+        lesson={selectedLesson}
+        isOpen={!!selectedLesson}
+        onClose={() => setSelectedLessonId(null)}
+        onLessonUpdated={handleLessonUpdated}
       />
     </div>
   )
