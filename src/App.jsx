@@ -2,12 +2,10 @@ import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom"
 import AuthProvider from "@/context/AuthProvider"
 import ProtectedRoute from "@/components/auth/ProtectedRoute"
 import PublicLayout from "@/layouts/PublicLayout"
-import AppLayout from "@/layouts/AppLayout"
 import LandingPage from "@/pages/LandingPage"
 import LoginPage from "@/pages/LoginPage"
 import LessonReportPage from "@/pages/LessonReportPage"
-import DashboardPage from "@/pages/DashboardPage"
-import ComponentsPage from "@/pages/ComponentsPage"
+import SubjectsPage from "@/pages/SubjectsPage"
 
 export default function App() {
   return (
@@ -23,16 +21,14 @@ export default function App() {
           <Route path="/login" element={<LoginPage mode="login" />} />
           <Route path="/signup" element={<LoginPage mode="signup" />} />
 
-          {/* Application Dashboard Layout: only for logged-in users */}
+          {/* Pages only for logged-in users */}
           <Route element={<ProtectedRoute />}>
+            {/* First sign-in: choose subjects and add course material */}
+            <Route path="/welcome" element={<SubjectsPage mode="welcome" />} />
+            {/* Later: manage subjects and material */}
+            <Route path="/subjects" element={<SubjectsPage mode="manage" />} />
             {/* Printable one-lesson report (full page, no header, so it prints cleanly) */}
             <Route path="/lessons/:id/report" element={<LessonReportPage />} />
-
-            <Route path="/app" element={<AppLayout />}>
-              <Route index element={<Navigate to="/app/dashboard" replace />} />
-              <Route path="dashboard" element={<DashboardPage />} />
-              <Route path="components" element={<ComponentsPage />} />
-            </Route>
           </Route>
 
           {/* Fallback redirect */}

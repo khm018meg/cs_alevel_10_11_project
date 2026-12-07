@@ -34,16 +34,10 @@ import AudioPlayer from "@/components/lessons/AudioPlayer"
 import { useAuth } from "@/hooks/useAuth"
 import { listLessons, deleteLesson, isNotesBusy } from "@/lib/lessonsApi"
 import { NotesStatusBadge } from "@/components/lessons/NotesStatus"
+import { listSubjects } from "@/lib/subjectsApi"
 
 const REFRESH_WHILE_PROCESSING_MS = 4000
 
-const SUBJECT_FILTERS = [
-  "All",
-  "Computer Science",
-  "Economics",
-  "Biology",
-  "History"
-]
 
 export default function LandingPage() {
   const { user, isLoading: authLoading } = useAuth()
@@ -64,6 +58,21 @@ export default function LandingPage() {
 
   // Which lesson card is showing its audio player
   const [playingLessonId, setPlayingLessonId] = useState(null)
+
+  // The logged-in user's subjects (for the recorder and the filters)
+  const [subjectList, setSubjectList] = useState({ userId: null, items: [] })
+  useEffect(() => {
+    if (!user) return
+    let cancelled = false
+    listSubjects()
+      .then((items) => { if (!cancelled) setSubjectList({ userId: user.id, items }) })
+      .catch(() => { if (!cancelled) setSubjectList({ userId: user.id, items: [] }) })
+    return () => { cancelled = true }
+  }, [user])
+  const subjects = user && subjectList.userId === user.id ? subjectList.items : []
+  const noSubjectsYet = !!user && subjectList.userId === user.id && subjects.length === 0
+  // Filter pills: your subjects, plus any other subject names your lessons have
+  const subjectFilters = ["All", ...new Set([...subjects.map((s) => s.name), ...library.items.map((l) => l.subject)])]
 
   // Load lessons whenever someone logs in (or after "Try again")
   useEffect(() => {
@@ -138,9 +147,7 @@ export default function LandingPage() {
 
   // Filtered lessons
   const filteredLessons = lessons.filter((lesson) => {
-    const matchesSubject =
-      selectedSubject === "All" ||
-      lesson.subject.toLowerCase().includes(selectedSubject.toLowerCase())
+    const matchesSubject = selectedSubject === "All" || lesson.subject === selectedSubject
 
     const query = searchQuery.toLowerCase().trim()
     const matchesQuery =
@@ -291,6 +298,20 @@ export default function LandingPage() {
           </div>
         </div>
 
+        {noSubjectsYet && (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl border border-indigo-200 bg-indigo-50/60 dark:border-indigo-900 dark:bg-indigo-950/30">
+            <div>
+              <p className="font-semibold text-sm text-foreground">Choose your subjects</p>
+              <p className="text-xs text-muted-foreground">
+                Pick what you study and add your textbook, so notes can point to the pages your teacher mentions.
+              </p>
+            </div>
+            <Button asChild size="sm" className="bg-indigo-600 hover:bg-indigo-700 text-white shrink-0">
+              <Link to="/welcome">Set up subjects</Link>
+            </Button>
+          </div>
+        )}
+
         {/* Filter & Search Bar */}
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-card p-3 rounded-2xl border border-border shadow-xs">
           {/* Search Input */}
@@ -307,7 +328,7 @@ export default function LandingPage() {
 
           {/* Subject Pills */}
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1 sm:pt-0">
-            {SUBJECT_FILTERS.map((subj) => (
+            {subjectFilters.map((subj) => (
               <button
                 key={subj}
                 onClick={() => setSelectedSubject(subj)}
@@ -611,6 +632,7 @@ export default function LandingPage() {
         isOpen={isRecordModalOpen}
         onClose={() => setIsRecordModalOpen(false)}
         onLessonCreated={handleLessonCreated}
+        subjects={subjects}
       />
 
       <LessonViewerModal

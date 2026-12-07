@@ -20,6 +20,10 @@ export default defineConfig({
   // While developing, send every request that starts with /api to the
   // FastAPI backend on port 8000 (so the frontend can just call "/api/...").
   server: {
+    // host: true = also reachable from other devices on the same Wi-Fi (LAN),
+    // at http://<this computer's IP>:5173 (Vite prints the "Network" address when it starts).
+    host: true,
+    port: 5173,
     proxy: {
       "/api": "http://127.0.0.1:8000",
     },

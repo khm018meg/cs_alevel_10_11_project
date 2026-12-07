@@ -15,6 +15,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useAuth } from "@/hooks/useAuth"
+import { hasSkippedWelcome, listSubjects } from "@/lib/subjectsApi"
 import logo from "@/assets/lessonlink-logo.svg"
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -62,8 +63,8 @@ export default function LoginPage({ mode = "login" }) {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
 
-  // Where to go after logging in: the page they originally wanted, or the app.
-  const redirectTo = location.state?.from?.pathname || "/app"
+  // Where to go after logging in: the page they originally wanted, or the home page.
+  const redirectTo = location.state?.from?.pathname || "/"
 
   // Already logged in? Skip this page.
   if (!isLoading && user) return <Navigate to={redirectTo} replace />
@@ -85,8 +86,15 @@ export default function LoginPage({ mode = "login" }) {
     try {
       if (isSignup) {
         await register({ username: form.username, email: form.email, password: form.password, role: form.role })
-      } else {
-        await login(form.identifier, form.password)
+        navigate("/welcome", { replace: true }) // new account: choose subjects first
+        return
+      }
+      const loggedIn = await login(form.identifier, form.password)
+      // No subjects yet (and the welcome page wasn't skipped)? Show it first.
+      const subjects = await listSubjects().catch(() => null)
+      if (subjects && subjects.length === 0 && !hasSkippedWelcome(loggedIn.id)) {
+        navigate("/welcome", { replace: true })
+        return
       }
       navigate(redirectTo, { replace: true })
     } catch (err) {

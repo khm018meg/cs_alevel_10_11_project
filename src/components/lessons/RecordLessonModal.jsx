@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react"
+import { Link } from "react-router-dom"
 import {
   Mic,
   Square,
@@ -18,17 +19,6 @@ import { Input } from "@/components/ui/input"
 import AudioPlayer from "@/components/lessons/AudioPlayer"
 import { createLesson, deleteLesson, uploadLessonAudio, formatDuration } from "@/lib/lessonsApi"
 
-const SUBJECTS = [
-  "Computer Science",
-  "Economics & Finance",
-  "Cellular & Molecular Biology",
-  "Physics & Astronomy",
-  "Mathematics & Calculus",
-  "World & Modern History",
-  "Psychology & Cognitive Science",
-  "Chemistry & Organic Synthesis",
-  "General Lecture"
-]
 
 // Current time in ms. Only ever called from event handlers, never while rendering.
 const now = () => Date.now()
@@ -81,10 +71,14 @@ function friendlyError(err, source) {
   return err?.message || "Something went wrong while starting the recording."
 }
 
-export default function RecordLessonModal({ isOpen, onClose, onLessonCreated }) {
+export default function RecordLessonModal({ isOpen, onClose, onLessonCreated, subjects = [] }) {
   const [step, setStep] = useState("setup") // 'setup' | 'recording' | 'saving' | 'failed' | 'done'
   const [title, setTitle] = useState("")
-  const [subject, setSubject] = useState("Computer Science")
+  // The chosen subject's id; until one is picked, the first of your subjects ("" = General lecture)
+  const [pickedSubjectId, setPickedSubjectId] = useState(null)
+  const subjectId = pickedSubjectId ?? (subjects[0]?.id ?? "")
+  const selectedSubject = subjects.find((s) => s.id === subjectId) || null
+  const subject = selectedSubject ? selectedSubject.name : "General Lecture"
   const [professor, setProfessor] = useState("")
   const [audioSource, setAudioSource] = useState("mic") // 'mic' | 'screen' | 'upload'
   const [error, setError] = useState(null)
@@ -188,6 +182,7 @@ export default function RecordLessonModal({ isOpen, onClose, onLessonCreated }) 
       created = await createLesson({
         title: lessonTitle,
         subject,
+        subjectId: selectedSubject ? selectedSubject.id : null,
         subjectColor: subjectColorFor(subject),
         professor: professor.trim() || null,
         date: new Date().toISOString().split("T")[0],
@@ -241,6 +236,14 @@ export default function RecordLessonModal({ isOpen, onClose, onLessonCreated }) 
 
   const startRecording = async () => {
     setError(null)
+    // Browsers only allow the microphone on https:// pages or on the computer running the app (localhost)
+    if (!window.isSecureContext) {
+      setError(
+        "Recording isn't allowed on this connection: browsers only allow the microphone on secure (https) pages " +
+        "or on the computer running LessonLink. Choose Upload Audio to add a recording instead."
+      )
+      return
+    }
     const mimeType = pickMimeType()
     if (mimeType === null || !navigator.mediaDevices) {
       setError("Your browser can't record audio. Try the latest Chrome, Edge, Firefox or Safari.")
@@ -441,14 +444,22 @@ export default function RecordLessonModal({ isOpen, onClose, onLessonCreated }) 
                   <div>
                     <label className="text-xs font-semibold text-foreground block mb-1">Subject / Course</label>
                     <select
-                      value={subject}
-                      onChange={(e) => setSubject(e.target.value)}
+                      value={subjectId}
+                      onChange={(e) => setPickedSubjectId(e.target.value === "" ? "" : Number(e.target.value))}
                       className="w-full h-10 rounded-lg border border-input bg-background px-3 py-1 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
                     >
-                      {SUBJECTS.map((sub) => (
-                        <option key={sub} value={sub}>{sub}</option>
+                      {subjects.map((sub) => (
+                        <option key={sub.id} value={sub.id}>{sub.name}</option>
                       ))}
+                      <option value="">General lecture (no subject)</option>
                     </select>
+                    <p className="text-[11px] text-muted-foreground mt-1">
+                      {selectedSubject?.materials?.length
+                        ? `Notes will use your ${selectedSubject.name} material for page references.`
+                        : subjects.length === 0
+                          ? <>No subjects yet. <Link to="/subjects" className="text-indigo-600 hover:underline">Add your subjects</Link></>
+                          : <><Link to="/subjects" className="text-indigo-600 hover:underline">Add material</Link> to get page references in your notes.</>}
+                    </p>
                   </div>
 
                   <div>

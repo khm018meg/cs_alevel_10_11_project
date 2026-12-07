@@ -1,12 +1,12 @@
 import { Link, useNavigate } from "react-router-dom"
-import { LogIn, LogOut } from "lucide-react"
+import { BookOpen, LogIn, LogOut } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useAuth } from "@/hooks/useAuth"
 
 /**
  * The account area for page headers:
  * - logged out: a "Log in" button
- * - logged in:  your initial + name (links to your workspace) and a "Log out" button
+ * - logged in:  your initial + name (jumps to your lessons) and a "Log out" button
  */
 export default function HeaderAccount() {
   const { user, isLoading, logout } = useAuth()
@@ -34,8 +34,8 @@ export default function HeaderAccount() {
   return (
     <div className="flex items-center gap-1">
       <Link
-        to="/app"
-        title={`${user.username} (${user.email})`}
+        to="/#lessons"
+        title={`${user.username} (${user.email}): go to my lessons`}
         className="flex items-center gap-2 rounded-full pl-1 pr-2.5 py-1 hover:bg-muted transition-colors"
       >
         <span className="h-7 w-7 rounded-full bg-gradient-to-br from-violet-600 to-sky-500 text-white text-xs font-bold flex items-center justify-center">
@@ -45,6 +45,12 @@ export default function HeaderAccount() {
           {user.username}
         </span>
       </Link>
+      <Button asChild variant="ghost" size="sm" className="gap-1.5 text-muted-foreground hover:text-foreground" title="My subjects">
+        <Link to="/subjects">
+          <BookOpen className="h-4 w-4" />
+          <span className="hidden lg:inline">My subjects</span>
+        </Link>
+      </Button>
       <Button
         variant="ghost"
         size="sm"
