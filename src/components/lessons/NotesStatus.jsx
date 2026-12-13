@@ -26,7 +26,7 @@ export function NotesStatusBadge({ lesson }) {
 }
 
 /** Big panel inside the lesson viewer when there are no notes to show yet. */
-export function NotesStatusPanel({ lesson, onGenerate, isStarting, startError }) {
+export function NotesStatusPanel({ lesson, onGenerate, isStarting, startError, aiUnavailable }) {
   const busy = isNotesBusy(lesson)
   const failed = lesson.processingStatus === "failed"
 
@@ -46,7 +46,7 @@ export function NotesStatusPanel({ lesson, onGenerate, isStarting, startError })
         <>
           <h3 className="font-bold text-base text-foreground">{NOTES_STEP_LABELS[lesson.processingStatus]}</h3>
           <p className="text-sm text-muted-foreground">
-            This takes a few minutes, and longer for long lectures. You can close this window;
+            This takes a few minutes, and longer for long lessons. You can close this window;
             the notes will appear on their own.
           </p>
         </>
@@ -67,7 +67,7 @@ export function NotesStatusPanel({ lesson, onGenerate, isStarting, startError })
       {startError && <p className="text-sm text-rose-600 dark:text-rose-400">{startError}</p>}
 
       {!busy && lesson.hasAudio && (
-        <Button onClick={onGenerate} disabled={isStarting} className="gap-2 bg-indigo-600 hover:bg-indigo-700 text-white">
+        <Button onClick={onGenerate} disabled={isStarting || aiUnavailable} className="gap-2 bg-indigo-600 hover:bg-indigo-700 text-white">
           {isStarting ? <Loader2 className="h-4 w-4 animate-spin" /> : failed ? <RotateCcw className="h-4 w-4" /> : <Sparkles className="h-4 w-4" />}
           {failed ? "Try Again" : "Generate Notes"}
         </Button>

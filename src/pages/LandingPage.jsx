@@ -25,6 +25,7 @@ import {
   LogIn,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { confirmDialog } from "@/lib/confirmDialog"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
 import RecordLessonModal from "@/components/lessons/RecordLessonModal"
@@ -32,12 +33,15 @@ import LessonViewerModal from "@/components/lessons/LessonViewerModal"
 import NoteFormatsShowcase from "@/components/lessons/NoteFormatsShowcase"
 import AudioPlayer from "@/components/lessons/AudioPlayer"
 import { useAuth } from "@/hooks/useAuth"
-import { listLessons, deleteLesson, isNotesBusy } from "@/lib/lessonsApi"
+import { listLessons, deleteLesson, isNotesBusy, formatLessonDate } from "@/lib/lessonsApi"
 import { NotesStatusBadge } from "@/components/lessons/NotesStatus"
 import { listSubjects } from "@/lib/subjectsApi"
 
 const REFRESH_WHILE_PROCESSING_MS = 4000
 
+
+// Shown on Log in when a logged-out visitor presses Record Lesson
+const RECORD_LOGIN_MESSAGE = "Log in to record a lesson. Your recordings are saved to your account."
 
 export default function LandingPage() {
   const { user, isLoading: authLoading } = useAuth()
@@ -50,7 +54,8 @@ export default function LandingPage() {
 
   // Modal states
   const [isRecordModalOpen, setIsRecordModalOpen] = useState(false)
-  const [selectedLessonId, setSelectedLessonId] = useState(null)
+  // Opened straight away when coming from a report page's "Open the lesson"
+  const [selectedLessonId, setSelectedLessonId] = useState(() => location.state?.openLessonId ?? null)
 
   // Filters & Search
   const [searchQuery, setSearchQuery] = useState("")
@@ -100,6 +105,12 @@ export default function LandingPage() {
     return () => clearInterval(timer)
   }, [user, anyProcessing])
   const isLibraryLoading = authLoading || (!!user && library.userId !== user.id)
+
+  // Links like "My lessons" go to /#lessons from other pages: scroll there once the library has loaded
+  useEffect(() => {
+    if (!location.hash || isLibraryLoading) return
+    document.getElementById(location.hash.slice(1))?.scrollIntoView({ behavior: "smooth" })
+  }, [location.hash, location.key, isLibraryLoading])
   const libraryError = user && library.userId === user.id ? library.error : null
 
   const retryLoading = () => {
@@ -110,14 +121,14 @@ export default function LandingPage() {
   // Recording needs an account (lessons are saved to it). Logged out -> go to login first.
   const openRecorder = () => {
     if (user) setIsRecordModalOpen(true)
-    else navigate("/login", { state: { from: location } })
+    else navigate("/login", { state: { from: location, message: RECORD_LOGIN_MESSAGE } })
   }
 
   // Listen for global navbar event 'open-recorder'
   useEffect(() => {
     const handleOpen = () => {
       if (user) setIsRecordModalOpen(true)
-      else navigate("/login", { state: { from: location } })
+      else navigate("/login", { state: { from: location, message: RECORD_LOGIN_MESSAGE } })
     }
     window.addEventListener("open-recorder", handleOpen)
     return () => window.removeEventListener("open-recorder", handleOpen)
@@ -133,11 +144,14 @@ export default function LandingPage() {
 
   const handleDeleteLesson = async (id, e) => {
     e.stopPropagation()
-    if (!confirm("Delete this lesson and its recording? This can't be undone.")) return
+    const ok = await confirmDialog("Delete this lesson and its recording? This can't be undone.", {
+      confirmLabel: "Delete lesson", danger: true,
+    })
+    if (!ok) return
     try {
       await deleteLesson(id)
     } catch (err) {
-      alert(`Couldn't delete the lesson: ${err.message}`)
+      await confirmDialog(`Couldn't delete the lesson: ${err.message}`, { confirmLabel: "OK", cancelLabel: null })
       return
     }
     setLibrary((lib) => ({ ...lib, items: lib.items.filter((l) => l.id !== id) }))
@@ -188,7 +202,7 @@ export default function LandingPage() {
               </span>
             </h1>
             <p className="text-base sm:text-xl text-muted-foreground max-w-2xl mx-auto font-normal leading-relaxed">
-              Capture in-person classes, online webinars, or uploaded recordings. In seconds, our AI summarizes key takeaways and crafts Cornell notes, interactive flashcards, or practice quizzes.
+              Capture in-person classes, online lessons, or uploaded recordings. In a minute or two, our AI summarises key takeaways and crafts Cornell notes, interactive flashcards, or practice quizzes.
             </p>
           </div>
 
@@ -228,7 +242,7 @@ export default function LandingPage() {
               </div>
               <div className="min-w-0">
                 <div className="text-xs font-bold text-foreground">Live Recording</div>
-                <div className="text-[11px] text-muted-foreground truncate">Mic, Zoom, or audio file</div>
+                <div className="text-[11px] text-muted-foreground leading-snug">Mic, Zoom, or audio file</div>
               </div>
             </div>
 
@@ -238,7 +252,7 @@ export default function LandingPage() {
               </div>
               <div className="min-w-0">
                 <div className="text-xs font-bold text-foreground">AI Summaries</div>
-                <div className="text-[11px] text-muted-foreground truncate">Instant executive digest</div>
+                <div className="text-[11px] text-muted-foreground leading-snug">Key points at a glance</div>
               </div>
             </div>
 
@@ -248,7 +262,7 @@ export default function LandingPage() {
               </div>
               <div className="min-w-0">
                 <div className="text-xs font-bold text-foreground">Any Note Format</div>
-                <div className="text-[11px] text-muted-foreground truncate">Cornell, flashcards, quiz</div>
+                <div className="text-[11px] text-muted-foreground leading-snug">Cornell, flashcards, quiz</div>
               </div>
             </div>
 
@@ -258,7 +272,7 @@ export default function LandingPage() {
               </div>
               <div className="min-w-0">
                 <div className="text-xs font-bold text-foreground">Exam Readiness</div>
-                <div className="text-[11px] text-muted-foreground truncate">Mastery tracking & tests</div>
+                <div className="text-[11px] text-muted-foreground leading-snug">Flashcards & practice quizzes</div>
               </div>
             </div>
           </div>
@@ -266,13 +280,13 @@ export default function LandingPage() {
       </section>
 
       {/* ===================== PREVIOUS RECORDED LESSONS ===================== */}
-      <section id="lessons" className="w-full py-16 sm:py-20 max-w-7xl mx-auto px-4 sm:px-6 space-y-8">
+      <section id="lessons" className="scroll-mt-20 w-full py-16 sm:py-20 max-w-7xl mx-auto px-4 sm:px-6 space-y-8">
         {/* Section Header */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-border/60 pb-6">
           <div>
             <div className="flex items-center gap-2 mb-1.5">
               <Badge variant="secondary" className="text-xs font-semibold bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
-                Your Lecture Library
+                Your Lesson Library
               </Badge>
               <span className="text-xs text-muted-foreground">
                 {lessons.length} {lessons.length === 1 ? "lesson" : "lessons"} saved
@@ -319,19 +333,21 @@ export default function LandingPage() {
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
               type="text"
-              placeholder="Search lessons by title, concept, or professor..."
+              placeholder="Search by title, subject or teacher..."
+              aria-label="Search lessons"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="pl-9 h-9 border-0 bg-muted/40 focus-visible:ring-1"
             />
           </div>
 
-          {/* Subject Pills */}
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1 sm:pt-0">
+          {/* Subject Pills (wrap onto more lines rather than hiding behind a sideways scroll) */}
+          <div className="flex flex-wrap items-center gap-1.5 pt-1 sm:pt-0 sm:justify-end sm:max-w-[60%]">
             {subjectFilters.map((subj) => (
               <button
                 key={subj}
                 onClick={() => setSelectedSubject(subj)}
+                aria-pressed={selectedSubject === subj}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
                   selectedSubject === subj
                     ? "bg-indigo-600 text-white"
@@ -406,12 +422,14 @@ export default function LandingPage() {
                       <div className="flex items-center gap-2">
                         <span className="text-xs text-muted-foreground flex items-center gap-1">
                           <Calendar className="h-3 w-3" />
-                          {lesson.date}
+                          {formatLessonDate(lesson.date)}
                         </span>
                         <button
                           onClick={(e) => handleDeleteLesson(lesson.id, e)}
                           title="Delete lesson"
-                          className="opacity-0 group-hover:opacity-100 p-1 text-muted-foreground hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950 rounded transition-all"
+                          aria-label="Delete lesson"
+                          // Always visible on touch screens; on mouse devices it appears on hover or keyboard focus
+                          className="[@media(hover:hover)]:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1 text-muted-foreground hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950 rounded transition-all"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -537,7 +555,7 @@ export default function LandingPage() {
       <NoteFormatsShowcase />
 
       {/* ===================== HOW IT WORKS SECTION ===================== */}
-      <section id="how-it-works" className="w-full py-16 sm:py-24 border-t border-border/60 bg-background">
+      <section id="how-it-works" className="scroll-mt-16 w-full py-16 sm:py-24 border-t border-border/60 bg-background">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-12">
           <div className="text-center max-w-2xl mx-auto space-y-3">
             <Badge variant="outline" className="text-xs font-semibold uppercase tracking-wider">
@@ -547,7 +565,7 @@ export default function LandingPage() {
               How LessonLink Works
             </h2>
             <p className="text-muted-foreground text-sm sm:text-base">
-              From noisy lecture hall to pristine Cornell notes and flashcards in under two minutes.
+              From noisy classroom to clear Cornell notes and flashcards in under two minutes.
             </p>
           </div>
 
@@ -559,7 +577,7 @@ export default function LandingPage() {
               </div>
               <h3 className="font-bold text-lg text-foreground">Record or Upload</h3>
               <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
-                Hit record using your device microphone during in-person classes, capture live audio from Zoom/Meet lectures, or upload existing audio/video files.
+                Hit record using your device microphone during in-person classes, capture live audio from Zoom/Meet lessons, or upload existing audio/video files.
               </p>
               <div className="pt-2 text-xs font-semibold text-indigo-600 dark:text-indigo-400 flex items-center gap-1">
                 <span>Mic • Browser Tab • MP3 / WAV</span>
@@ -573,10 +591,10 @@ export default function LandingPage() {
               </div>
               <h3 className="font-bold text-lg text-foreground">AI Whisper Comprehension</h3>
               <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
-                Whisper AI transcribes speech with speaker diarization, removes filler words, and extracts key formulas, technical definitions, and exam topics.
+                Whisper AI transcribes the speech, then picks out the key concepts, definitions and exam topics.
               </p>
               <div className="pt-2 text-xs font-semibold text-indigo-600 dark:text-indigo-400 flex items-center gap-1">
-                <span>99.4% Transcription Accuracy</span>
+                <span>Whisper Speech-to-Text</span>
               </div>
             </div>
 
@@ -587,10 +605,10 @@ export default function LandingPage() {
               </div>
               <h3 className="font-bold text-lg text-foreground">Choose Any Note Type & Master</h3>
               <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
-                Study in your preferred learning style: Cornell notes, active-recall flashcards, interactive practice tests, or executive summaries. Export to Notion or Markdown anytime.
+                Study in your preferred learning style: Cornell notes, active-recall flashcards, interactive practice tests, or executive summaries. Export to Markdown or print a lesson report anytime.
               </p>
               <div className="pt-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                <span>Export to Notion, PDF, Markdown</span>
+                <span>Markdown Export • Printable Report</span>
               </div>
             </div>
           </div>
@@ -604,7 +622,7 @@ export default function LandingPage() {
             Ready to Ace Your Next Exam?
           </h2>
           <p className="text-sm sm:text-base text-muted-foreground max-w-xl mx-auto">
-            Join students and lifelong learners who transform hours of lecture recordings into effortless, high-retention notes.
+            Join students who turn hours of lesson recordings into clear notes they actually remember.
           </p>
           <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
             <Button

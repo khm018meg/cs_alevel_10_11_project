@@ -28,6 +28,13 @@ export function formatDuration(totalSeconds) {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`
 }
 
+/** Turns a lesson date like "2026-12-13" into "13 Dec 2026". */
+export function formatLessonDate(date) {
+  if (!date) return ""
+  const d = new Date(`${date}T00:00:00`)
+  return Number.isNaN(d.getTime()) ? date : d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
+}
+
 export const getLesson = (id) => apiFetch(`/lessons/${id}`)
 
 /** Starts making (or re-making) AI notes for a lesson. Returns the lesson with processingStatus "queued". */

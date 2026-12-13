@@ -7,7 +7,6 @@ import {
   Sparkles,
   CheckCircle2,
   Brain,
-  ListChecks,
   TableProperties
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
@@ -18,15 +17,15 @@ const NOTE_FORMATS = [
     name: "Cornell Notes",
     tagline: "Academic Gold Standard",
     icon: TableProperties,
-    description: "Two-column system: Left column prompts active recall with questions & cues; right column records detailed reasoning and derivations; bottom provides synthesis.",
+    description: "Two-column system: the left column has questions and cues for active recall, the right column has the detailed notes, and a summary sits at the bottom.",
     sample: {
       type: "cornell",
       cues: [
-        { cue: "Core Thesis", note: "Gradient descent moves parameter vectors in the direction opposite to the gradient of the objective function." },
-        { cue: "Learning Rate (alpha)", note: "Hyperparameter controlling step magnitude. Too high causes oscillation/divergence; too low stalls convergence." },
-        { cue: "Momentum intuition", note: "Dampens oscillations across steep ravines by accumulating past velocity vectors: v_t = gamma * v_{t-1} + alpha * grad." }
+        { cue: "What is photosynthesis?", note: "Plants use light energy to turn carbon dioxide and water into glucose and oxygen. It happens in the chloroplasts." },
+        { cue: "Light-dependent stage", note: "Takes place in the thylakoid membranes. Light splits water (photolysis), releasing oxygen and making ATP and reduced NADP." },
+        { cue: "Calvin cycle", note: "Takes place in the stroma. ATP and reduced NADP from the first stage are used to fix CO2 into glucose." }
       ],
-      summary: "Gradient descent and its momentum variants form the bedrock of parameter optimization in high-dimensional loss landscapes."
+      summary: "Photosynthesis has two linked stages: the light-dependent reactions make ATP and reduced NADP, and the Calvin cycle uses them to make glucose."
     }
   },
   {
@@ -34,17 +33,17 @@ const NOTE_FORMATS = [
     name: "Executive Summary",
     tagline: "Fast Review & Takeaways",
     icon: FileText,
-    description: "High-density synthesis designed for rapid revision before exams or team syncs. Eliminates fluff and highlights core theorems.",
+    description: "A short, dense summary for quick revision before a test. Leaves out the waffle and keeps the key ideas.",
     sample: {
       type: "summary",
-      headline: "The lecture established the mathematical basis for loss minimization in neural networks.",
+      headline: "The lesson explained how plants turn light energy into chemical energy in glucose.",
       takeaways: [
-        "Objective functions must be differentiable almost everywhere to allow gradient computation.",
-        "Stochastic Gradient Descent (SGD) introduces noise via minibatches, aiding escape from saddle points.",
-        "Adaptive optimizers (Adam, RMSProp) rescale coordinates based on running root-mean-square gradient norms."
+        "Chlorophyll in the chloroplasts absorbs mainly red and blue light.",
+        "The rate of photosynthesis is limited by light intensity, CO2 concentration and temperature.",
+        "The glucose made is used for respiration, or stored as starch."
       ],
       formulas: [
-        "theta_{t+1} = theta_t - alpha * grad_theta L(theta_t)"
+        "6CO2 + 6H2O → C6H12O6 + 6O2"
       ]
     }
   },
@@ -53,13 +52,13 @@ const NOTE_FORMATS = [
     name: "Active Recall Flashcards",
     tagline: "Long-Term Retention",
     icon: Layers,
-    description: "Automatically extracts question-and-answer pairs formatted for spaced repetition algorithms (Anki, Quizlet compatible).",
+    description: "Question-and-answer cards made from the lesson, so you can test yourself instead of rereading.",
     sample: {
       type: "flashcards",
       cards: [
-        { q: "What does the gradient vector represent geometrically?", a: "The direction of greatest rate of increase of a multi-variable scalar field." },
-        { q: "Why is minibatch SGD preferred over pure batch gradient descent?", a: "It provides computational efficiency for GPUs and introduces stochasticity to escape flat local minima." },
-        { q: "What problem does the Adam optimizer solve?", a: "It provides individual adaptive learning rates per weight based on first and second gradient moments." }
+        { q: "Where in the chloroplast does the Calvin cycle happen?", a: "In the stroma." },
+        { q: "What is photolysis?", a: "Splitting water using light energy, which releases oxygen, protons and electrons." },
+        { q: "Name three limiting factors of photosynthesis.", a: "Light intensity, carbon dioxide concentration and temperature." }
       ]
     }
   },
@@ -68,34 +67,18 @@ const NOTE_FORMATS = [
     name: "Self-Check Practice Quiz",
     tagline: "Instant Exam Readiness",
     icon: HelpCircle,
-    description: "AI crafts multiple-choice and conceptual questions to test depth of understanding, complete with distractor rationale.",
+    description: "Multiple-choice questions that test how well you understood the lesson, each with an explanation of the right answer.",
     sample: {
       type: "quiz",
-      question: "If the learning rate is set excessively high during gradient descent, the training loss will most likely:",
+      question: "A plant is in bright light at 25 °C but the rate of photosynthesis stops rising. What is most likely limiting it?",
       options: [
-        "Converge to the global minimum within 1 epoch",
-        "Oscillate wildly or diverge toward infinity (NaN)",
-        "Automatically adapt its step size to zero",
-        "Have no effect on parameter trajectory"
+        "Light intensity",
+        "Carbon dioxide concentration",
+        "The amount of chlorophyll made overnight",
+        "The size of the roots"
       ],
       correct: 1,
-      explanation: "Excessive learning rate overshoots the valley floor, causing gradients to blow up."
-    }
-  },
-  {
-    id: "cheatsheet",
-    name: "Formula Cheat Sheet",
-    tagline: "Quick Reference",
-    icon: ListChecks,
-    description: "A compact reference card organizing all symbols, constants, and procedural algorithms in a single glance.",
-    sample: {
-      type: "cheatsheet",
-      items: [
-        { symbol: "theta", label: "Model parameters (weights & biases)" },
-        { symbol: "alpha", label: "Learning rate step-size hyperparameter" },
-        { symbol: "grad L", label: "Gradient vector of Loss with respect to theta" },
-        { symbol: "gamma", label: "Momentum decay constant (typically 0.9)" }
-      ]
+      explanation: "Light and temperature are already high, so the factor in shortest supply is most likely carbon dioxide."
     }
   }
 ]
@@ -105,7 +88,7 @@ export default function NoteFormatsShowcase() {
   const current = NOTE_FORMATS.find(f => f.id === selectedFormat) || NOTE_FORMATS[0]
 
   return (
-    <section id="note-types" className="py-16 sm:py-24 border-t border-border/60 bg-muted/20">
+    <section id="note-types" className="scroll-mt-16 py-16 sm:py-24 border-t border-border/60 bg-muted/20">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-10">
         {/* Section Header */}
         <div className="text-center max-w-2xl mx-auto space-y-3">
@@ -114,7 +97,7 @@ export default function NoteFormatsShowcase() {
             Any Note Type You Like
           </Badge>
           <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-foreground">
-            One Lecture. <span className="text-transparent bg-clip-text bg-gradient-to-r from-indigo-600 to-violet-600">Every Study Style.</span>
+            One Lesson. <span className="text-transparent bg-clip-text bg-gradient-to-r from-indigo-600 to-violet-600">Every Study Style.</span>
           </h2>
           <p className="text-muted-foreground text-sm sm:text-base leading-relaxed">
             Different brains learn differently. LessonLink turns your recording into whichever study system matches your workflow — switch between formats anytime.
@@ -170,7 +153,7 @@ export default function NoteFormatsShowcase() {
               <div className="border border-border rounded-xl overflow-hidden divide-y divide-border text-xs">
                 <div className="grid grid-cols-12 bg-muted/50 font-bold p-3 uppercase tracking-wider text-muted-foreground divide-x divide-border">
                   <div className="col-span-4">Cues & Prompts</div>
-                  <div className="col-span-8 pl-3">Lecture Notes</div>
+                  <div className="col-span-8 pl-3">Notes</div>
                 </div>
                 {current.sample.cues.map((c, i) => (
                   <div key={i} className="grid grid-cols-12 p-3 divide-x divide-border">
@@ -249,19 +232,6 @@ export default function NoteFormatsShowcase() {
                 <div className="p-3 bg-muted/30 rounded-lg text-muted-foreground text-[11px]">
                   💡 <strong>Explanation:</strong> {current.sample.explanation}
                 </div>
-              </div>
-            )}
-
-            {current.sample.type === "cheatsheet" && (
-              <div className="grid sm:grid-cols-2 gap-3 text-xs">
-                {current.sample.items.map((item, i) => (
-                  <div key={i} className="p-3 rounded-xl border border-border bg-muted/15 flex items-center gap-3">
-                    <div className="h-8 w-8 rounded-lg bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300 flex items-center justify-center font-mono font-bold shrink-0">
-                      {item.symbol}
-                    </div>
-                    <div className="text-foreground/90 font-medium">{item.label}</div>
-                  </div>
-                ))}
               </div>
             )}
           </div>

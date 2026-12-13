@@ -31,12 +31,44 @@ import {
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import AudioPlayer from "@/components/lessons/AudioPlayer"
+import { useModal } from "@/hooks/useModal"
+import { confirmDialog } from "@/lib/confirmDialog"
 import { NotesStatusPanel } from "@/components/lessons/NotesStatus"
-import { generateNotes, isNotesBusy, NOTES_STEP_LABELS, hasNotes as lessonHasNotes } from "@/lib/lessonsApi"
+import { generateNotes, isNotesBusy, NOTES_STEP_LABELS, hasNotes as lessonHasNotes, formatLessonDate } from "@/lib/lessonsApi"
+
+// Copies text to the clipboard. navigator.clipboard only works on https or localhost, so on
+// http://<local-ip> (other devices on the Wi-Fi) fall back to the older copy command.
+async function copyText(text) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {
+      // blocked: try the fallback below
+    }
+  }
+  const previouslyFocused = document.activeElement
+  const box = document.createElement("textarea")
+  box.value = text
+  box.setAttribute("readonly", "")
+  box.style.position = "fixed"
+  box.style.opacity = "0"
+  document.body.appendChild(box)
+  box.select()
+  let ok
+  try {
+    ok = document.execCommand("copy")
+  } catch {
+    ok = false
+  }
+  box.remove()
+  previouslyFocused?.focus?.()
+  return ok
+}
 
 export default function LessonViewerModal({ lesson, isOpen, onClose, onLessonUpdated }) {
   const [activeTab, setActiveTab] = useState("summary") // 'summary' | 'cornell' | 'flashcards' | 'quiz' | 'transcript'
-  const [copied, setCopied] = useState(false)
+  const [copied, setCopied] = useState(false) // false | true | "failed"
 
   // Flashcards state
   const [currentCardIndex, setCurrentCardIndex] = useState(0)
@@ -49,6 +81,10 @@ export default function LessonViewerModal({ lesson, isOpen, onClose, onLessonUpd
   // AI notes: starting / re-making them
   const [isStarting, setIsStarting] = useState(false)
   const [startError, setStartError] = useState(null)
+  const [aiUnavailable, setAiUnavailable] = useState(false) // the server has no AI set up
+
+  // Escape closes, focus stays inside, page behind doesn't scroll
+  const panelRef = useModal(isOpen && !!lesson, onClose)
 
   if (!isOpen || !lesson) return null
 
@@ -57,47 +93,79 @@ export default function LessonViewerModal({ lesson, isOpen, onClose, onLessonUpd
   const isBusy = isNotesBusy(lesson)
 
   const handleGenerate = async () => {
-    if (hasNotes && !confirm("Make new notes for this lesson? The current notes, flashcards, quiz and report will be replaced.")) return
+    if (hasNotes) {
+      const ok = await confirmDialog("Make new notes for this lesson? The current notes, flashcards, quiz and report will be replaced.", {
+        confirmLabel: "Make new notes",
+      })
+      if (!ok) return
+    }
     setIsStarting(true)
     setStartError(null)
     try {
       const updated = await generateNotes(lesson.id)
       onLessonUpdated?.(updated)
     } catch (err) {
-      setStartError(err.message)
+      if (err.status === 503) {
+        // The server's message is setup steps for developers, so keep it in the console
+        console.warn(err.message)
+        setAiUnavailable(true)
+        setStartError("AI notes aren't switched on for LessonLink yet, so notes can't be made right now. Please try again later.")
+      } else {
+        setStartError(err.message)
+      }
     } finally {
       setIsStarting(false)
     }
   }
 
-  const handleCopyNotes = () => {
+  const handleCopyNotes = async () => {
     let text = `# ${lesson.title}\n\n`
-    text += `Subject: ${lesson.subject} | Date: ${lesson.date} | Lecturer: ${lesson.professor}\n\n`
+    // Leave the teacher out when none was entered (instead of writing "null")
+    text += `Subject: ${lesson.subject} | Date: ${formatLessonDate(lesson.date)}${lesson.professor ? ` | Teacher: ${lesson.professor}` : ""}\n\n`
     text += `## Executive Summary\n${lesson.summary.headline}\n\n`
     text += `### Key Takeaways\n${lesson.summary.keyPoints.map(p => `- ${p}`).join("\n")}\n\n`
     text += `### Cornell Notes\n${lesson.cornellNotes.cues.map(c => `**${c.cue}**\n${c.note}`).join("\n\n")}\n\n`
     text += `### Summary\n${lesson.cornellNotes.summary}\n`
 
-    navigator.clipboard.writeText(text)
-    setCopied(true)
+    const ok = await copyText(text)
+    setCopied(ok ? true : "failed")
     setTimeout(() => setCopied(false), 2000)
   }
 
   const handleDownloadMarkdown = () => {
     let text = `# ${lesson.title}\n\n`
-    text += `> Subject: ${lesson.subject} | Duration: ${lesson.duration} | Professor: ${lesson.professor}\n\n`
+    text += `> Subject: ${lesson.subject} | Duration: ${lesson.duration}${lesson.professor ? ` | Teacher: ${lesson.professor}` : ""}\n\n`
     text += `## AI Executive Summary\n${lesson.summary.headline}\n\n`
     text += `### Key Concepts\n${lesson.summary.keyPoints.map(p => `* ${p}`).join("\n")}\n\n`
     text += `## Cornell Notes\n\n`
     text += `| Cue / Question | Detailed Notes |\n|---|---|\n`
+    // A "|" or line break inside a cell would break the table, so escape / flatten them
+    const cell = (value) => String(value ?? "").replace(/\|/g, "\\|").replace(/\s*\n\s*/g, " ")
     lesson.cornellNotes.cues.forEach(c => {
-      text += `| **${c.cue}** | ${c.note} |\n`
+      text += `| **${cell(c.cue)}** | ${cell(c.note)} |\n`
     })
     text += `\n### Synthesis\n${lesson.cornellNotes.summary}\n\n`
     text += `## Flashcards\n\n`
     lesson.flashcards.forEach((fc, i) => {
       text += `**Card ${i + 1}:** ${fc.question}\n*Answer:* ${fc.answer}\n\n`
     })
+    if (lesson.quiz?.length) {
+      text += `## Practice Quiz\n\n`
+      lesson.quiz.forEach((q, i) => {
+        text += `**${i + 1}. ${q.question}**\n`
+        q.options.forEach((opt, j) => {
+          text += `- ${String.fromCharCode(65 + j)}. ${opt}${j === q.correctIndex ? " ✓" : ""}\n`
+        })
+        if (q.explanation) text += `\n*Why:* ${q.explanation}\n`
+        text += `\n`
+      })
+    }
+    if (lesson.transcript?.length) {
+      text += `## Transcript\n\n`
+      lesson.transcript.forEach((item) => {
+        text += `**[${item.time}]**${item.speaker ? ` ${item.speaker}:` : ""} ${item.text}\n\n`
+      })
+    }
 
     const blob = new Blob([text], { type: "text/markdown" })
     const url = URL.createObjectURL(blob)
@@ -117,11 +185,22 @@ export default function LessonViewerModal({ lesson, isOpen, onClose, onLessonUpd
     })
   }
 
-  const flashcard = lesson.flashcards[currentCardIndex]
+  const flashcard = lesson.flashcards?.[currentCardIndex] // undefined if the lesson has no flashcards
+
+  // Quiz score so far
+  const quizAnswered = Object.keys(selectedAnswers).length
+  const quizScore = (lesson.quiz || []).filter((q, i) => selectedAnswers[i] === q.correctIndex).length
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/60 backdrop-blur-sm animate-in fade-in-0 duration-200">
-      <div className="relative w-full max-w-4xl bg-card border border-border rounded-2xl shadow-2xl overflow-hidden flex flex-col h-[92vh]">
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={lesson.title}
+        tabIndex={-1}
+        className="relative w-full max-w-4xl bg-card border border-border rounded-2xl shadow-2xl overflow-hidden flex flex-col h-[92vh] outline-none"
+      >
         {/* Top Header Bar */}
         <div className="px-6 py-4 border-b border-border bg-muted/30 flex flex-col gap-3">
           <div className="flex items-start justify-between gap-4">
@@ -132,7 +211,7 @@ export default function LessonViewerModal({ lesson, isOpen, onClose, onLessonUpd
                 </Badge>
                 <span className="text-xs text-muted-foreground flex items-center gap-1">
                   <Calendar className="h-3.5 w-3.5" />
-                  {lesson.date}
+                  {formatLessonDate(lesson.date)}
                 </span>
                 <span className="text-xs text-muted-foreground flex items-center gap-1">
                   <Clock className="h-3.5 w-3.5" />
@@ -162,7 +241,7 @@ export default function LessonViewerModal({ lesson, isOpen, onClose, onLessonUpd
                 variant="outline"
                 size="sm"
                 onClick={handleGenerate}
-                disabled={isBusy || isStarting}
+                disabled={isBusy || isStarting || aiUnavailable}
                 className="gap-1.5 text-xs h-8"
                 title="Make new notes from the recording"
               >
@@ -174,9 +253,12 @@ export default function LessonViewerModal({ lesson, isOpen, onClose, onLessonUpd
                 size="sm"
                 onClick={handleCopyNotes}
                 className="gap-1.5 text-xs h-8"
+                title={copied === "failed" ? "Your browser blocked copying. Try Export .MD instead." : undefined}
               >
-                {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                <span className="hidden sm:inline">{copied ? "Copied" : "Copy Notes"}</span>
+                {copied === true ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                <span className="hidden sm:inline">
+                  {copied === true ? "Copied" : copied === "failed" ? "Couldn't copy" : "Copy Notes"}
+                </span>
               </Button>
 
               <Button
@@ -192,6 +274,7 @@ export default function LessonViewerModal({ lesson, isOpen, onClose, onLessonUpd
 
               <button
                 onClick={onClose}
+                aria-label="Close"
                 className="p-1 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors ml-1"
               >
                 <X className="h-5 w-5" />
@@ -226,8 +309,10 @@ export default function LessonViewerModal({ lesson, isOpen, onClose, onLessonUpd
 
           {/* Tab Navigation (only for lessons with AI notes) */}
           {hasNotes && (
-          <div className="flex items-center gap-1 sm:gap-2 overflow-x-auto pt-1 no-scrollbar border-t border-border/50">
+          <div role="tablist" aria-label="Note types" className="flex items-center gap-1 sm:gap-2 overflow-x-auto pt-1 no-scrollbar border-t border-border/50">
             <button
+              role="tab"
+              aria-selected={activeTab === "summary"}
               onClick={() => setActiveTab("summary")}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap ${
                 activeTab === "summary"
@@ -240,6 +325,8 @@ export default function LessonViewerModal({ lesson, isOpen, onClose, onLessonUpd
             </button>
 
             <button
+              role="tab"
+              aria-selected={activeTab === "cornell"}
               onClick={() => setActiveTab("cornell")}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap ${
                 activeTab === "cornell"
@@ -252,6 +339,8 @@ export default function LessonViewerModal({ lesson, isOpen, onClose, onLessonUpd
             </button>
 
             <button
+              role="tab"
+              aria-selected={activeTab === "flashcards"}
               onClick={() => setActiveTab("flashcards")}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap ${
                 activeTab === "flashcards"
@@ -264,6 +353,8 @@ export default function LessonViewerModal({ lesson, isOpen, onClose, onLessonUpd
             </button>
 
             <button
+              role="tab"
+              aria-selected={activeTab === "quiz"}
               onClick={() => setActiveTab("quiz")}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap ${
                 activeTab === "quiz"
@@ -276,6 +367,8 @@ export default function LessonViewerModal({ lesson, isOpen, onClose, onLessonUpd
             </button>
 
             <button
+              role="tab"
+              aria-selected={activeTab === "transcript"}
               onClick={() => setActiveTab("transcript")}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap ${
                 activeTab === "transcript"
@@ -298,6 +391,7 @@ export default function LessonViewerModal({ lesson, isOpen, onClose, onLessonUpd
               onGenerate={handleGenerate}
               isStarting={isStarting}
               startError={startError}
+              aiUnavailable={aiUnavailable}
             />
           )}
 
@@ -319,7 +413,7 @@ export default function LessonViewerModal({ lesson, isOpen, onClose, onLessonUpd
               {/* Key Takeaways */}
               <div className="space-y-3">
                 <h3 className="text-sm font-bold uppercase tracking-wider text-muted-foreground">
-                  Core Lecture Takeaways
+                  Key Takeaways
                 </h3>
                 <div className="grid gap-2.5">
                   {lesson.summary.keyPoints.map((point, idx) => (
@@ -382,7 +476,7 @@ export default function LessonViewerModal({ lesson, isOpen, onClose, onLessonUpd
                 {/* Header */}
                 <div className="grid grid-cols-12 bg-muted/50 text-xs font-bold uppercase tracking-wider text-muted-foreground divide-x divide-border">
                   <div className="col-span-4 p-3">Cues & Questions</div>
-                  <div className="col-span-8 p-3">Lecture Notes & Derivations</div>
+                  <div className="col-span-8 p-3">Notes</div>
                 </div>
 
                 {/* Rows */}
@@ -411,7 +505,10 @@ export default function LessonViewerModal({ lesson, isOpen, onClose, onLessonUpd
           )}
 
           {/* TAB 3: FLASHCARDS */}
-          {activeTab === "flashcards" && (
+          {activeTab === "flashcards" && !flashcard && (
+            <p className="text-sm text-muted-foreground text-center py-16">This lesson has no flashcards.</p>
+          )}
+          {activeTab === "flashcards" && flashcard && (
             <div className="max-w-xl mx-auto flex flex-col items-center justify-center py-4 space-y-5">
               <div className="w-full flex items-center justify-between text-xs text-muted-foreground">
                 <span>
@@ -426,7 +523,16 @@ export default function LessonViewerModal({ lesson, isOpen, onClose, onLessonUpd
               {/* 3D Flip Card Container */}
               <div
                 onClick={() => setIsFlipped(!isFlipped)}
-                className="w-full min-h-[220px] rounded-2xl border-2 border-indigo-200 dark:border-indigo-900/60 bg-gradient-to-br from-card to-muted/30 p-8 flex flex-col items-center justify-center text-center cursor-pointer shadow-lg hover:shadow-xl transition-all duration-200 relative select-none"
+                role="button"
+                tabIndex={0}
+                aria-label={isFlipped ? "Show the question" : "Show the answer"}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault()
+                    setIsFlipped(!isFlipped)
+                  }
+                }}
+                className="w-full min-h-[220px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded-2xl border-2 border-indigo-200 dark:border-indigo-900/60 bg-gradient-to-br from-card to-muted/30 p-8 flex flex-col items-center justify-center text-center cursor-pointer shadow-lg hover:shadow-xl transition-all duration-200 relative select-none"
               >
                 <Badge
                   variant="outline"
@@ -507,12 +613,19 @@ export default function LessonViewerModal({ lesson, isOpen, onClose, onLessonUpd
                 <div>
                   <h3 className="font-bold text-base text-foreground">Self-Assessment Practice Quiz</h3>
                   <p className="text-xs text-muted-foreground">
-                    Test your understanding of the concepts covered in this lecture.
+                    Test your understanding of the ideas covered in this lesson.
                   </p>
                 </div>
-                <Badge variant="secondary" className="font-mono text-xs">
-                  {lesson.quiz.length} Questions
-                </Badge>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Badge variant="secondary" className="font-mono text-xs">
+                    {quizAnswered > 0 ? `Score ${quizScore} / ${lesson.quiz.length}` : `${lesson.quiz.length} Questions`}
+                  </Badge>
+                  {quizAnswered > 0 && (
+                    <Button variant="outline" size="sm" className="gap-1 h-7 text-xs" onClick={() => setSelectedAnswers({})}>
+                      <RotateCcw className="h-3 w-3" /> Reset
+                    </Button>
+                  )}
+                </div>
               </div>
 
               <div className="space-y-6">
@@ -554,6 +667,8 @@ export default function LessonViewerModal({ lesson, isOpen, onClose, onLessonUpd
                           return (
                             <button
                               key={optIdx}
+                              // One try per question: locked once answered (Reset starts again)
+                              disabled={hasAnswered}
                               onClick={() => {
                                 setSelectedAnswers(prev => ({ ...prev, [qIdx]: optIdx }))
                               }}

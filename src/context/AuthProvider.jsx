@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { AuthContext } from "@/context/AuthContext"
-import { apiFetch, ApiError, TOKEN_KEY } from "@/lib/api"
+import { apiFetch, ApiError, TOKEN_KEY, SESSION_EXPIRED_EVENT } from "@/lib/api"
 
 /**
  * Keeps track of the logged-in user for the whole app.
@@ -24,6 +24,13 @@ export default function AuthProvider({ children }) {
       })
       .finally(() => { if (!cancelled) setIsLoading(false) })
     return () => { cancelled = true }
+  }, [])
+
+  // Any request that finds the login expired logs you out here too
+  useEffect(() => {
+    const handleExpired = () => setUser(null)
+    window.addEventListener(SESSION_EXPIRED_EVENT, handleExpired)
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, handleExpired)
   }, [])
 
   const login = useCallback(async (usernameOrEmail, password) => {

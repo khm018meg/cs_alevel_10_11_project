@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom"
 import {
   AlertCircle,
@@ -10,7 +10,8 @@ import {
   Mic,
   Presentation,
   Sparkles,
-  Layers
+  Layers,
+  LogIn
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -33,13 +34,15 @@ function validate(mode, form) {
   }
   if (!EMAIL_PATTERN.test(form.email.trim())) errors.email = "Enter a valid email address."
   if (form.password.length < 8) errors.password = "Use at least 8 characters."
+  else if (form.confirm !== form.password) errors.confirm = "The passwords don't match."
   return errors
 }
 
-function Field({ label, error, children, hint }) {
+// id: the input's id, so clicking the label focuses it and screen readers read the label
+function Field({ id, label, error, children, hint }) {
   return (
     <div>
-      <label className="text-xs font-semibold text-foreground block mb-1.5">{label}</label>
+      <label htmlFor={id} className="text-xs font-semibold text-foreground block mb-1.5">{label}</label>
       {children}
       {error ? (
         <p className="text-xs text-rose-600 dark:text-rose-400 mt-1">{error}</p>
@@ -57,17 +60,27 @@ export default function LoginPage({ mode = "login" }) {
   const location = useLocation()
   const isSignup = mode === "signup"
 
-  const [form, setForm] = useState({ identifier: "", username: "", email: "", password: "", role: "student" })
+  const [form, setForm] = useState({ identifier: "", username: "", email: "", password: "", confirm: "", role: "student" })
   const [errors, setErrors] = useState({})
   const [serverError, setServerError] = useState(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
 
+  // Browser tab title for this page
+  useEffect(() => {
+    const previous = document.title
+    document.title = `${isSignup ? "Sign up" : "Log in"} – LessonLink`
+    return () => { document.title = previous }
+  }, [isSignup])
+
   // Where to go after logging in: the page they originally wanted, or the home page.
   const redirectTo = location.state?.from?.pathname || "/"
+  // Sent here from somewhere else (Record Lesson, a members-only page)? Say why.
+  const notice = location.state?.message || (location.state?.from ? "Please log in to continue." : null)
 
-  // Already logged in? Skip this page.
-  if (!isLoading && user) return <Navigate to={redirectTo} replace />
+  // Already logged in? Skip this page. (Not while submitting: handleSubmit decides
+  // where a fresh login or sign-up goes, e.g. /welcome for a new account.)
+  if (!isLoading && user && !isSubmitting) return <Navigate to={redirectTo} replace />
 
   const update = (field) => (e) => {
     setForm((f) => ({ ...f, [field]: e.target.value }))
@@ -99,7 +112,8 @@ export default function LoginPage({ mode = "login" }) {
       navigate(redirectTo, { replace: true })
     } catch (err) {
       setServerError(err.message)
-    } finally {
+      // Only reset on failure: on success we're leaving this page, and resetting it
+      // would let the "already logged in" redirect above override navigate("/welcome").
       setIsSubmitting(false)
     }
   }
@@ -107,6 +121,7 @@ export default function LoginPage({ mode = "login" }) {
   const passwordInput = (
     <div className="relative">
       <Input
+        id="auth-password"
         type={showPassword ? "text" : "password"}
         autoComplete={isSignup ? "new-password" : "current-password"}
         placeholder={isSignup ? "At least 8 characters" : "Your password"}
@@ -130,6 +145,7 @@ export default function LoginPage({ mode = "login" }) {
     <button
       type="button"
       onClick={() => setForm((f) => ({ ...f, role: value }))}
+      aria-pressed={form.role === value}
       className={`flex items-center justify-center gap-2 h-11 rounded-lg border text-sm font-medium transition-all ${
         form.role === value
           ? "border-indigo-600 bg-indigo-50/60 text-indigo-700 ring-2 ring-indigo-500/20 dark:bg-indigo-950/40 dark:text-indigo-300"
@@ -157,9 +173,9 @@ export default function LoginPage({ mode = "login" }) {
             Every lesson, recorded and ready when you need it.
           </h2>
           <ul className="space-y-3 text-white/90">
-            <li className="flex items-center gap-3"><Mic className="h-5 w-5 shrink-0" /> Record lectures in class or online</li>
+            <li className="flex items-center gap-3"><Mic className="h-5 w-5 shrink-0" /> Record lessons in class or online</li>
             <li className="flex items-center gap-3"><Layers className="h-5 w-5 shrink-0" /> Keep all your lessons in one library</li>
-            <li className="flex items-center gap-3"><Sparkles className="h-5 w-5 shrink-0" /> AI notes, flashcards and quizzes (coming soon)</li>
+            <li className="flex items-center gap-3"><Sparkles className="h-5 w-5 shrink-0" /> AI notes, flashcards and quizzes for every lesson</li>
           </ul>
         </div>
 
@@ -170,16 +186,21 @@ export default function LoginPage({ mode = "login" }) {
       <div className="flex flex-col items-center justify-center px-5 py-10 sm:px-10">
         <div className="w-full max-w-sm space-y-7">
           <div className="space-y-5">
-            <Link to="/" className="inline-block lg:hidden">
-              <img src={logo} alt="LessonLink" className="h-8" />
-            </Link>
+            <div className="flex items-center justify-between lg:hidden">
+              <Link to="/" className="inline-block">
+                <img src={logo} alt="LessonLink" className="h-8" />
+              </Link>
+              <Link to="/" className="inline-flex items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground">
+                <ArrowLeft className="h-4 w-4" /> Back to home
+              </Link>
+            </div>
             <img src={logo} alt="LessonLink" className="h-9 hidden lg:block" />
             <div>
               <h1 className="text-2xl font-bold tracking-tight">
                 {isSignup ? "Create your account" : "Welcome back"}
               </h1>
               <p className="text-sm text-muted-foreground mt-1">
-                {isSignup ? "Start recording and organizing your lessons." : "Log in to see your lessons."}
+                {isSignup ? "Start recording and organising your lessons." : "Log in to see your lessons."}
               </p>
             </div>
           </div>
@@ -204,6 +225,13 @@ export default function LoginPage({ mode = "login" }) {
             </Link>
           </div>
 
+          {notice && !serverError && (
+            <div className="flex items-start gap-2.5 p-3 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-800 dark:border-indigo-900 dark:bg-indigo-950/50 dark:text-indigo-200 text-sm">
+              <LogIn className="h-4 w-4 mt-0.5 shrink-0" />
+              <span>{notice}</span>
+            </div>
+          )}
+
           {serverError && (
             <div className="flex items-start gap-2.5 p-3 rounded-xl border border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-200 text-sm">
               <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
@@ -214,10 +242,11 @@ export default function LoginPage({ mode = "login" }) {
           <form onSubmit={handleSubmit} noValidate className="space-y-4">
             {isSignup ? (
               <>
-                <Field label="Username" error={errors.username}>
+                <Field id="auth-username" label="Username" error={errors.username}>
                   <Input
+                    id="auth-username"
                     autoComplete="username"
-                    placeholder="e.g. malika_k"
+                    placeholder="e.g. alex_smith"
                     value={form.username}
                     onChange={update("username")}
                     aria-invalid={!!errors.username}
@@ -225,8 +254,9 @@ export default function LoginPage({ mode = "login" }) {
                     autoFocus
                   />
                 </Field>
-                <Field label="Email" error={errors.email}>
+                <Field id="auth-email" label="Email" error={errors.email}>
                   <Input
+                    id="auth-email"
                     type="email"
                     autoComplete="email"
                     placeholder="you@example.com"
@@ -236,18 +266,34 @@ export default function LoginPage({ mode = "login" }) {
                     className="h-11"
                   />
                 </Field>
-                <Field label="Password" error={errors.password}>{passwordInput}</Field>
-                <Field label="I am a…">
-                  <div className="grid grid-cols-2 gap-2.5">
+                <Field id="auth-password" label="Password" error={errors.password}>{passwordInput}</Field>
+                <Field id="auth-confirm" label="Confirm password" error={errors.confirm}>
+                  <Input
+                    id="auth-confirm"
+                    type={showPassword ? "text" : "password"}
+                    autoComplete="new-password"
+                    placeholder="Type it again"
+                    value={form.confirm}
+                    onChange={update("confirm")}
+                    aria-invalid={!!errors.confirm}
+                    className="h-11"
+                  />
+                </Field>
+                <Field
+                  label="I am a…"
+                  hint="Teacher features are coming soon. For now a teacher account works the same as a student one."
+                >
+                  <div role="group" aria-label="I am a" className="grid grid-cols-2 gap-2.5">
                     {roleButton("student", GraduationCap, "Student")}
-                    {roleButton("teacher", Presentation, "Teacher")}
+                    {roleButton("teacher", Presentation, "Teacher (soon)")}
                   </div>
                 </Field>
               </>
             ) : (
               <>
-                <Field label="Username or email" error={errors.identifier}>
+                <Field id="auth-identifier" label="Username or email" error={errors.identifier}>
                   <Input
+                    id="auth-identifier"
                     autoComplete="username"
                     placeholder="Username or you@example.com"
                     value={form.identifier}
@@ -257,7 +303,7 @@ export default function LoginPage({ mode = "login" }) {
                     autoFocus
                   />
                 </Field>
-                <Field label="Password" error={errors.password}>{passwordInput}</Field>
+                <Field id="auth-password" label="Password" error={errors.password}>{passwordInput}</Field>
               </>
             )}
 
