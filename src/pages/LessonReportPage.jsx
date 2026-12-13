@@ -37,14 +37,14 @@ export default function LessonReportPage() {
     getLesson(id)
       .then((lesson) => { if (!cancelled) setState({ lesson, error: null, loading: false }) })
       .catch((err) => {
-        if (!cancelled) setState({ lesson: null, loading: false, error: err.status === 404 ? "This lesson wasn't found." : err.message })
+        if (!cancelled) setState({ lesson: null, loading: false, error: err.status === 404 || err.status === 422 ? "This lesson wasn't found." : err.message })
       })
     return () => { cancelled = true }
   }, [id])
 
   // Name the PDF after the lesson when saving ("Save as PDF" uses the page title)
   useEffect(() => {
-    if (!state.lesson) return
+    if (!state.lesson || !hasNotes(state.lesson)) return // no report, so keep the normal title
     const previous = document.title
     document.title = `${state.lesson.title} – Lesson Report`
     return () => { document.title = previous }
@@ -71,7 +71,14 @@ export default function LessonReportPage() {
         <p className="text-sm text-foreground max-w-sm">
           {state.error || "This lesson doesn't have AI notes yet, so there's no report to show. Open the lesson and generate notes first."}
         </p>
-        {backLink}
+        <div className="flex items-center gap-2">
+          {backLink}
+          {state.lesson && (
+            <Button asChild size="sm" className="bg-indigo-600 hover:bg-indigo-700 text-white">
+              <Link to="/#lessons" state={{ openLessonId: state.lesson.id }}>Open the lesson</Link>
+            </Button>
+          )}
+        </div>
       </div>
     )
   }

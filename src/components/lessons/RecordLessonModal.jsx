@@ -17,8 +17,17 @@ import {
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import AudioPlayer from "@/components/lessons/AudioPlayer"
+import { useModal } from "@/hooks/useModal"
+import { confirmDialog } from "@/lib/confirmDialog"
 import { createLesson, deleteLesson, uploadLessonAudio, formatDuration } from "@/lib/lessonsApi"
 
+
+// Some browsers (e.g. for .m4a on Windows) give a file no type. Work it out from the extension
+// so the file isn't wrongly rejected and the server knows what it is.
+const TYPE_BY_EXTENSION = {
+  m4a: "audio/mp4", mp3: "audio/mpeg", wav: "audio/wav", aac: "audio/aac",
+  flac: "audio/flac", ogg: "audio/ogg", webm: "audio/webm", mp4: "video/mp4",
+}
 
 // Current time in ms. Only ever called from event handlers, never while rendering.
 const now = () => Date.now()
@@ -73,6 +82,7 @@ function friendlyError(err, source) {
 
 export default function RecordLessonModal({ isOpen, onClose, onLessonCreated, subjects = [] }) {
   const [step, setStep] = useState("setup") // 'setup' | 'recording' | 'saving' | 'failed' | 'done'
+  const [isAsking, setIsAsking] = useState(false) // waiting for the browser's microphone / sharing prompt
   const [title, setTitle] = useState("")
   // The chosen subject's id; until one is picked, the first of your subjects ("" = General lecture)
   const [pickedSubjectId, setPickedSubjectId] = useState(null)
@@ -149,18 +159,29 @@ export default function RecordLessonModal({ isOpen, onClose, onLessonCreated, su
     }
   }, [])
 
-  const handleModalClose = () => {
+  const handleModalClose = async () => {
     if (step === "recording") {
-      if (!confirm("Stop recording and discard it? The audio won't be saved.")) return
+      const discard = await confirmDialog("Stop recording and discard it? The audio won't be saved.", {
+        confirmLabel: "Discard recording", cancelLabel: "Keep recording", danger: true,
+      })
+      if (!discard) return
       discardRef.current = true
       if (recorderRef.current && recorderRef.current.state !== "inactive") recorderRef.current.stop()
       releaseDevices()
     }
     if (step === "saving") return // wait until saving finishes
-    if (step === "failed" && !confirm("This recording hasn't been saved. Close and lose it? (You can download it first.)")) return
+    if (step === "failed") {
+      const lose = await confirmDialog("This recording hasn't been saved. Close and lose it? (You can download it first.)", {
+        confirmLabel: "Close and lose it", danger: true,
+      })
+      if (!lose) return
+    }
     resetState()
     onClose()
   }
+
+  // Escape closes (same checks as the X button), focus stays inside, page behind doesn't scroll
+  const panelRef = useModal(isOpen, handleModalClose)
 
   // Saves the lesson to the backend: first its details, then the recording file.
   const saveLesson = async (blob, seconds) => {
@@ -175,7 +196,7 @@ export default function RecordLessonModal({ isOpen, onClose, onLessonCreated, su
 
     const lessonTitle =
       title.trim() ||
-      `Lecture Recording - ${new Date().toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
+      `Lesson recording – ${new Date().toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`
 
     let created = null
     try {
@@ -250,6 +271,7 @@ export default function RecordLessonModal({ isOpen, onClose, onLessonCreated, su
       return
     }
 
+    setIsAsking(true)
     try {
       let recordStream
       if (audioSource === "screen") {
@@ -299,6 +321,8 @@ export default function RecordLessonModal({ isOpen, onClose, onLessonCreated, su
       console.error("Could not start recording", err)
       releaseDevices()
       setError(friendlyError(err, audioSource))
+    } finally {
+      setIsAsking(false)
     }
   }
 
@@ -329,9 +353,14 @@ export default function RecordLessonModal({ isOpen, onClose, onLessonCreated, su
     recorder.stop() // saving continues in recorder.onstop
   }
 
-  const handleFileChosen = (file) => {
+  const handleFileChosen = (chosen) => {
     setError(null)
-    if (!file) return
+    if (!chosen) return
+    let file = chosen
+    if (!file.type) {
+      const guessed = TYPE_BY_EXTENSION[file.name.split(".").pop().toLowerCase()]
+      if (guessed) file = new File([file], file.name, { type: guessed })
+    }
     if (!file.type.startsWith("audio/") && !file.type.startsWith("video/")) {
       setError("That file isn't an audio file. Choose an MP3, WAV, M4A or similar.")
       return
@@ -353,6 +382,7 @@ export default function RecordLessonModal({ isOpen, onClose, onLessonCreated, su
     <button
       type="button"
       onClick={() => { setAudioSource(id); setError(null) }}
+      aria-pressed={audioSource === id}
       className={`flex flex-col items-center justify-center p-3 rounded-xl border text-center transition-all ${
         audioSource === id
           ? "border-indigo-600 bg-indigo-50/50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 ring-2 ring-indigo-500/20"
@@ -367,15 +397,22 @@ export default function RecordLessonModal({ isOpen, onClose, onLessonCreated, su
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in-0 duration-200">
-      <div className="relative w-full max-w-2xl bg-card border border-border rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="record-lesson-title"
+        tabIndex={-1}
+        className="relative w-full max-w-2xl bg-card border border-border rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] outline-none"
+      >
         {/* Modal Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-border bg-muted/30">
           <div className="flex items-center gap-2.5">
-            <div className="h-8 w-8 rounded-lg bg-red-600 text-white flex items-center justify-center">
-              <Mic className="h-4 w-4" />
+            <div className={`h-8 w-8 rounded-lg text-white flex items-center justify-center ${step === "done" ? "bg-emerald-600" : "bg-red-600"}`}>
+              {step === "done" ? <CheckCircle2 className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
             </div>
             <div>
-              <h2 className="font-semibold text-base text-foreground">
+              <h2 id="record-lesson-title" className="font-semibold text-base text-foreground">
                 {step === "setup" && "Record a New Lesson"}
                 {step === "recording" && (isPaused ? "Recording Paused" : "Recording…")}
                 {step === "saving" && "Saving Your Recording…"}
@@ -394,6 +431,7 @@ export default function RecordLessonModal({ isOpen, onClose, onLessonCreated, su
           <button
             onClick={handleModalClose}
             disabled={step === "saving"}
+            aria-label="Close"
             className="text-muted-foreground hover:text-foreground p-1 rounded-lg hover:bg-muted transition-colors disabled:opacity-40"
           >
             <X className="h-5 w-5" />
@@ -413,11 +451,11 @@ export default function RecordLessonModal({ isOpen, onClose, onLessonCreated, su
           {step === "setup" && (
             <div className="space-y-5">
               <div>
-                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground block mb-2">
+                <p id="audio-source-label" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground block mb-2">
                   Audio Source
-                </label>
-                <div className="grid grid-cols-3 gap-2.5">
-                  {sourceButton("mic", Mic, "Microphone", "In-person lecture")}
+                </p>
+                <div role="group" aria-labelledby="audio-source-label" className="grid grid-cols-3 gap-2.5">
+                  {sourceButton("mic", Mic, "Microphone", "In-person lesson")}
                   {sourceButton("screen", Radio, "Browser Tab", "Zoom / Meet / Video")}
                   {sourceButton("upload", Upload, "Upload Audio", "MP3, WAV, M4A")}
                 </div>
@@ -431,9 +469,10 @@ export default function RecordLessonModal({ isOpen, onClose, onLessonCreated, su
 
               <div className="space-y-3.5">
                 <div>
-                  <label className="text-xs font-semibold text-foreground block mb-1">Lesson Title</label>
+                  <label htmlFor="lesson-title" className="text-xs font-semibold text-foreground block mb-1">Lesson Title</label>
                   <Input
-                    placeholder="e.g. Distributed Systems & Paxos Consensus"
+                    id="lesson-title"
+                    placeholder="e.g. Photosynthesis"
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
                     className="h-10 text-sm"
@@ -442,8 +481,9 @@ export default function RecordLessonModal({ isOpen, onClose, onLessonCreated, su
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <div>
-                    <label className="text-xs font-semibold text-foreground block mb-1">Subject / Course</label>
+                    <label htmlFor="lesson-subject" className="text-xs font-semibold text-foreground block mb-1">Subject / Course</label>
                     <select
+                      id="lesson-subject"
                       value={subjectId}
                       onChange={(e) => setPickedSubjectId(e.target.value === "" ? "" : Number(e.target.value))}
                       className="w-full h-10 rounded-lg border border-input bg-background px-3 py-1 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
@@ -451,7 +491,7 @@ export default function RecordLessonModal({ isOpen, onClose, onLessonCreated, su
                       {subjects.map((sub) => (
                         <option key={sub.id} value={sub.id}>{sub.name}</option>
                       ))}
-                      <option value="">General lecture (no subject)</option>
+                      <option value="">General (no subject)</option>
                     </select>
                     <p className="text-[11px] text-muted-foreground mt-1">
                       {selectedSubject?.materials?.length
@@ -463,11 +503,12 @@ export default function RecordLessonModal({ isOpen, onClose, onLessonCreated, su
                   </div>
 
                   <div>
-                    <label className="text-xs font-semibold text-foreground block mb-1">
-                      Professor / Lecturer (Optional)
+                    <label htmlFor="lesson-teacher" className="text-xs font-semibold text-foreground block mb-1">
+                      Teacher (optional)
                     </label>
                     <Input
-                      placeholder="e.g. Prof. Leslie Lamport"
+                      id="lesson-teacher"
+                      placeholder="e.g. Mr Smith"
                       value={professor}
                       onChange={(e) => setProfessor(e.target.value)}
                       className="h-10 text-sm"
@@ -521,10 +562,13 @@ export default function RecordLessonModal({ isOpen, onClose, onLessonCreated, su
                 ) : (
                   <Button
                     onClick={startRecording}
+                    disabled={isAsking}
                     className="gap-2 h-10 px-5 bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-700 hover:to-rose-700 text-white shadow-md shadow-rose-500/25"
                   >
-                    <Mic className="h-4 w-4" />
-                    <span className="font-semibold">Start Recording</span>
+                    {isAsking ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mic className="h-4 w-4" />}
+                    <span className="font-semibold">
+                      {isAsking ? (audioSource === "screen" ? "Choose a tab to share…" : "Allow the microphone…") : "Start Recording"}
+                    </span>
                   </Button>
                 )}
               </div>

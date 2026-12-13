@@ -41,22 +41,24 @@ export default function HeaderAccount() {
         <span className="h-7 w-7 rounded-full bg-gradient-to-br from-violet-600 to-sky-500 text-white text-xs font-bold flex items-center justify-center">
           {user.username.charAt(0).toUpperCase()}
         </span>
-        <span className="hidden md:inline text-sm font-semibold text-foreground max-w-[10rem] truncate">
+        <span className="hidden xl:inline text-sm font-semibold text-foreground max-w-[10rem] truncate">
           {user.username}
         </span>
       </Link>
-      <Button asChild variant="ghost" size="sm" className="gap-1.5 text-muted-foreground hover:text-foreground" title="My subjects">
+      {/* On phones these two live in the header's menu instead */}
+      <Button asChild variant="ghost" size="sm" className="hidden md:inline-flex gap-1.5 text-muted-foreground hover:text-foreground" title="My subjects" aria-label="My subjects">
         <Link to="/subjects">
           <BookOpen className="h-4 w-4" />
-          <span className="hidden lg:inline">My subjects</span>
+          <span className="hidden xl:inline">My subjects</span>
         </Link>
       </Button>
       <Button
         variant="ghost"
         size="sm"
         onClick={handleLogout}
-        className="gap-1.5 text-muted-foreground hover:text-foreground"
+        className="hidden md:inline-flex gap-1.5 text-muted-foreground hover:text-foreground"
         title="Log out"
+        aria-label="Log out"
       >
         <LogOut className="h-4 w-4" />
         <span className="hidden sm:inline">Log out</span>

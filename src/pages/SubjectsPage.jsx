@@ -8,19 +8,24 @@ import {
   ClipboardPaste,
   FileText,
   Loader2,
+  LogOut,
+  Pencil,
   Plus,
+  RotateCcw,
   Trash2,
   Upload,
   X
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { confirmDialog } from "@/lib/confirmDialog"
 import { useAuth } from "@/hooks/useAuth"
 import {
   SUGGESTED_SUBJECTS,
   createSubject,
   deleteMaterial,
   deleteSubject,
+  renameSubject,
   listSubjects,
   skipWelcome,
   uploadMaterial
@@ -28,8 +33,10 @@ import {
 import logo from "@/assets/lessonlink-logo.svg"
 
 /** One subject's card: its material files, upload, paste notes, delete. */
-function SubjectCard({ subject, onMaterialAdded, onMaterialRemoved, onDeleted, canDelete }) {
+function SubjectCard({ subject, onMaterialAdded, onMaterialRemoved, onDeleted, onRenamed, canDelete }) {
   const fileInput = useRef(null)
+  const [renaming, setRenaming] = useState(false)
+  const [newName, setNewName] = useState(subject.name)
   const [uploading, setUploading] = useState(null) // { name, progress }
   const [error, setError] = useState(null)
   const [pasting, setPasting] = useState(false)
@@ -37,13 +44,15 @@ function SubjectCard({ subject, onMaterialAdded, onMaterialRemoved, onDeleted, c
 
   const upload = async (files) => {
     setError(null)
+    const failures = [] // keep every file's error, not just the last one
     for (const file of files) {
       setUploading({ name: file.name, progress: 0 })
       try {
         const material = await uploadMaterial(subject.id, file, (p) => setUploading({ name: file.name, progress: p }))
         onMaterialAdded(subject.id, material)
       } catch (err) {
-        setError(`${file.name}: ${err.message}`)
+        failures.push(`${file.name}: ${err.message}`)
+        setError(failures.join("\n"))
       }
     }
     setUploading(null)
@@ -58,7 +67,7 @@ function SubjectCard({ subject, onMaterialAdded, onMaterialRemoved, onDeleted, c
   }
 
   const removeMaterial = async (material) => {
-    if (!confirm(`Remove ${material.filename}?`)) return
+    if (!(await confirmDialog(`Remove ${material.filename}?`, { confirmLabel: "Remove", danger: true }))) return
     try {
       await deleteMaterial(subject.id, material.id)
       onMaterialRemoved(subject.id, material.id)
@@ -68,7 +77,10 @@ function SubjectCard({ subject, onMaterialAdded, onMaterialRemoved, onDeleted, c
   }
 
   const removeSubject = async () => {
-    if (!confirm(`Delete the subject "${subject.name}" and its material? Its lessons are kept.`)) return
+    const ok = await confirmDialog(`Delete the subject "${subject.name}" and its material? Its lessons are kept.`, {
+      confirmLabel: "Delete subject", danger: true,
+    })
+    if (!ok) return
     try {
       await deleteSubject(subject.id)
       onDeleted(subject.id)
@@ -77,16 +89,56 @@ function SubjectCard({ subject, onMaterialAdded, onMaterialRemoved, onDeleted, c
     }
   }
 
+  const saveRename = async () => {
+    const name = newName.trim().replace(/\s+/g, " ")
+    if (!name || name === subject.name) {
+      setRenaming(false)
+      setNewName(subject.name)
+      return
+    }
+    setError(null)
+    try {
+      const updated = await renameSubject(subject.id, name)
+      onRenamed(updated)
+      setRenaming(false)
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
   return (
     <div className="rounded-2xl border border-border bg-card p-5 space-y-3">
       <div className="flex items-center justify-between gap-3">
-        <h3 className="font-bold text-base flex items-center gap-2">
-          <BookOpen className="h-4 w-4 text-indigo-600" /> {subject.name}
-        </h3>
-        {canDelete && (
-          <button onClick={removeSubject} className="p-1.5 rounded-lg text-muted-foreground hover:text-rose-600 hover:bg-muted" title="Delete subject">
-            <Trash2 className="h-4 w-4" />
-          </button>
+        {renaming ? (
+          <form className="flex items-center gap-2 flex-1" onSubmit={(e) => { e.preventDefault(); saveRename() }}>
+            <Input
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setRenaming(false); setNewName(subject.name) } }}
+              aria-label="Subject name"
+              maxLength={60}
+              className="h-9"
+              autoFocus
+            />
+            <Button type="submit" size="sm" className="bg-indigo-600 hover:bg-indigo-700 text-white">Save</Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => { setRenaming(false); setNewName(subject.name) }}>Cancel</Button>
+          </form>
+        ) : (
+          <h3 className="font-bold text-base flex items-center gap-2">
+            <BookOpen className="h-4 w-4 text-indigo-600" /> {subject.name}
+          </h3>
+        )}
+        {!renaming && (
+          <div className="flex items-center gap-1">
+            <button onClick={() => setRenaming(true)} className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted" title="Rename subject" aria-label="Rename subject">
+              <Pencil className="h-4 w-4" />
+            </button>
+            {canDelete && (
+              <button onClick={removeSubject} className="p-1.5 rounded-lg text-muted-foreground hover:text-rose-600 hover:bg-muted" title="Delete subject" aria-label="Delete subject">
+                <Trash2 className="h-4 w-4" />
+              </button>
+            )}
+          </div>
         )}
       </div>
 
@@ -97,7 +149,7 @@ function SubjectCard({ subject, onMaterialAdded, onMaterialRemoved, onDeleted, c
               <FileText className="h-4 w-4 text-muted-foreground shrink-0" />
               <span className="truncate flex-1">{m.filename}</span>
               <span className="text-xs text-muted-foreground shrink-0">
-                {m.pageCount} {m.kind === "pdf" ? (m.pageCount === 1 ? "page" : "pages") : (m.pageCount === 1 ? "part" : "parts")}
+                {m.kind === "pdf" ? `${m.pageCount} ${m.pageCount === 1 ? "page" : "pages"}` : "Text notes"}
               </span>
               <button onClick={() => removeMaterial(m)} className="p-1 rounded text-muted-foreground hover:text-rose-600" title="Remove">
                 <X className="h-3.5 w-3.5" />
@@ -122,13 +174,15 @@ function SubjectCard({ subject, onMaterialAdded, onMaterialRemoved, onDeleted, c
       )}
       {error && (
         <p className="text-xs text-rose-600 dark:text-rose-400 flex items-start gap-1.5">
-          <AlertCircle className="h-3.5 w-3.5 mt-0.5 shrink-0" /> {error}
+          <AlertCircle className="h-3.5 w-3.5 mt-0.5 shrink-0" /> <span className="whitespace-pre-line">{error}</span>
         </p>
       )}
 
       {pasting ? (
         <div className="space-y-2">
           <textarea
+            aria-label="Notes to paste"
+            autoFocus
             value={pasteText}
             onChange={(e) => setPasteText(e.target.value)}
             rows={5}
@@ -169,7 +223,7 @@ function SubjectCard({ subject, onMaterialAdded, onMaterialRemoved, onDeleted, c
  * mode="manage":  /subjects, to add or remove subjects and material later.
  */
 export default function SubjectsPage({ mode = "manage" }) {
-  const { user } = useAuth()
+  const { user, logout } = useAuth()
   const navigate = useNavigate()
   const welcome = mode === "welcome"
 
@@ -180,6 +234,14 @@ export default function SubjectsPage({ mode = "manage" }) {
   const [custom, setCustom] = useState("")
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState(null)
+  const [reloadKey, setReloadKey] = useState(0) // bump to load the subjects again
+
+  // Browser tab title for this page
+  useEffect(() => {
+    const previous = document.title
+    document.title = `${welcome ? "Welcome" : "My subjects"} – LessonLink`
+    return () => { document.title = previous }
+  }, [welcome])
 
   useEffect(() => {
     let cancelled = false
@@ -191,7 +253,7 @@ export default function SubjectsPage({ mode = "manage" }) {
       })
       .catch((err) => { if (!cancelled) setLoadError(err.message) })
     return () => { cancelled = true }
-  }, [welcome])
+  }, [welcome, reloadKey])
 
   const togglePick = (name) =>
     setPicked((list) => (list.includes(name) ? list.filter((n) => n !== name) : [...list, name]))
@@ -200,10 +262,14 @@ export default function SubjectsPage({ mode = "manage" }) {
     const name = custom.trim().replace(/\s+/g, " ")
     if (!name) return
     const existing = [...picked, ...(subjects || []).map((s) => s.name)]
-    if (!existing.some((n) => n.toLowerCase() === name.toLowerCase())) {
-      if (step === "pick") setPicked((list) => [...list, name])
-      else addSubjectNow(name)
+    const duplicate = existing.find((n) => n.toLowerCase() === name.toLowerCase())
+    if (duplicate) {
+      setSaveError(`You already have "${duplicate}".`)
+      return
     }
+    setSaveError(null)
+    if (step === "pick") setPicked((list) => [...list, name])
+    else addSubjectNow(name)
     setCustom("")
   }
 
@@ -238,6 +304,8 @@ export default function SubjectsPage({ mode = "manage" }) {
   const removeMaterial = (subjectId, materialId) =>
     setSubjects((list) => list.map((s) => (s.id === subjectId ? { ...s, materials: s.materials.filter((m) => m.id !== materialId) } : s)))
   const removeSubject = (id) => setSubjects((list) => list.filter((s) => s.id !== id))
+  const renameInList = (updated) =>
+    setSubjects((list) => list.map((s) => (s.id === updated.id ? { ...s, name: updated.name } : s)))
 
   const skip = () => {
     if (user) skipWelcome(user.id)
@@ -252,16 +320,35 @@ export default function SubjectsPage({ mode = "manage" }) {
           {welcome ? (
             <span className="text-xs font-semibold text-muted-foreground">Step {step === "pick" ? 1 : 2} of 2</span>
           ) : (
-            <Button asChild variant="ghost" size="sm" className="gap-1.5">
-              <Link to="/#lessons"><ArrowLeft className="h-4 w-4" /> My lessons</Link>
-            </Button>
+            <div className="flex items-center gap-1">
+              <Button asChild variant="ghost" size="sm" className="gap-1.5">
+                <Link to="/#lessons"><ArrowLeft className="h-4 w-4" /> My lessons</Link>
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => { logout(); navigate("/", { replace: true }) }}
+                className="gap-1.5 text-muted-foreground hover:text-foreground"
+                title={user ? `Log out ${user.username}` : "Log out"}
+              >
+                <LogOut className="h-4 w-4" /> Log out
+              </Button>
+            </div>
           )}
         </div>
 
         {loadError && (
           <div className="flex items-start gap-2.5 p-3 rounded-xl border border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-200 text-sm">
             <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
-            <span>Couldn&apos;t load your subjects: {loadError}</span>
+            <span className="flex-1">Couldn&apos;t load your subjects: {loadError}</span>
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1.5 h-7 shrink-0"
+              onClick={() => { setLoadError(null); setReloadKey((k) => k + 1) }}
+            >
+              <RotateCcw className="h-3.5 w-3.5" /> Try again
+            </Button>
           </div>
         )}
 
@@ -289,6 +376,7 @@ export default function SubjectsPage({ mode = "manage" }) {
                     key={name}
                     type="button"
                     onClick={() => togglePick(name)}
+                    aria-pressed={on}
                     className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-sm font-medium transition-all ${
                       on
                         ? "border-indigo-600 bg-indigo-600 text-white"
@@ -307,6 +395,7 @@ export default function SubjectsPage({ mode = "manage" }) {
                 onChange={(e) => setCustom(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addCustom() } }}
                 placeholder="Another subject, e.g. IB Biology HL"
+                aria-label="Another subject"
                 maxLength={60}
                 className="h-10"
               />
@@ -347,6 +436,7 @@ export default function SubjectsPage({ mode = "manage" }) {
                   onChange={(e) => setCustom(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addCustom() } }}
                   placeholder="Add a subject"
+                  aria-label="Add a subject"
                   maxLength={60}
                   className="h-10"
                 />
@@ -366,7 +456,8 @@ export default function SubjectsPage({ mode = "manage" }) {
                     onMaterialAdded={addMaterial}
                     onMaterialRemoved={removeMaterial}
                     onDeleted={removeSubject}
-                    canDelete={!welcome}
+                    onRenamed={renameInList}
+                    canDelete
                   />
                 ))}
               </div>

@@ -21,6 +21,20 @@ function readErrorMessage(data, status) {
   return "Something went wrong. Please try again."
 }
 
+// A request sent with a saved token got 401: the login has expired or is invalid.
+// Forget the token and tell AuthProvider (which logs you out, so members-only pages go to Log in).
+export const SESSION_EXPIRED_EVENT = "lessonlink-session-expired"
+const SESSION_EXPIRED_MESSAGE = "Your login has expired. Please log in again."
+
+function isSessionExpired(status, sentToken, path) {
+  return status === 401 && sentToken && !path.startsWith("/auth/login")
+}
+
+function endSession() {
+  localStorage.removeItem(TOKEN_KEY)
+  window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT))
+}
+
 /**
  * Sends a request to the backend and returns the JSON response.
  * Automatically adds the login token if there is one. Throws ApiError on failure.
@@ -39,16 +53,20 @@ export async function apiFetch(path, { method = "GET", body, headers = {} } = {}
       body: body !== undefined ? JSON.stringify(body) : undefined,
     })
   } catch {
-    throw new ApiError("Can't reach the server. Is the backend running?", 0)
+    throw new ApiError("Can't reach LessonLink right now. Check your connection and try again.", 0)
   }
 
   // Vite answers with 502/504 or HTML when the backend isn't running
   const isJson = response.headers.get("content-type")?.includes("application/json")
   if (!isJson && !response.ok && response.status >= 500) {
-    throw new ApiError("Can't reach the server. Is the backend running?", response.status)
+    throw new ApiError("Can't reach LessonLink right now. Check your connection and try again.", response.status)
   }
 
   const data = isJson ? await response.json() : null
+  if (isSessionExpired(response.status, token, path)) {
+    endSession()
+    throw new ApiError(SESSION_EXPIRED_MESSAGE, 401)
+  }
   if (!response.ok) throw new ApiError(readErrorMessage(data, response.status), response.status)
   return data
 }
@@ -71,10 +89,13 @@ export function apiUpload(path, file, { method = "PUT", fileName = "recording", 
       let data = null
       try { data = JSON.parse(xhr.responseText) } catch { /* not JSON */ }
       if (xhr.status >= 200 && xhr.status < 300) resolve(data)
-      else if (!data && xhr.status >= 500) reject(new ApiError("Can't reach the server. Is the backend running?", xhr.status))
+      else if (isSessionExpired(xhr.status, token, path)) {
+        endSession()
+        reject(new ApiError(SESSION_EXPIRED_MESSAGE, 401))
+      } else if (!data && xhr.status >= 500) reject(new ApiError("Can't reach LessonLink right now. Check your connection and try again.", xhr.status))
       else reject(new ApiError(readErrorMessage(data, xhr.status), xhr.status))
     }
-    xhr.onerror = () => reject(new ApiError("The upload failed. Check your connection and that the backend is running.", 0))
+    xhr.onerror = () => reject(new ApiError("The upload failed. Check your connection and try again.", 0))
 
     const form = new FormData()
     form.append("file", file, file.name || fileName)
@@ -89,7 +110,11 @@ export async function apiFetchBlob(path) {
   try {
     response = await fetch(`/api${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
   } catch {
-    throw new ApiError("Can't reach the server. Is the backend running?", 0)
+    throw new ApiError("Can't reach LessonLink right now. Check your connection and try again.", 0)
+  }
+  if (isSessionExpired(response.status, token, path)) {
+    endSession()
+    throw new ApiError(SESSION_EXPIRED_MESSAGE, 401)
   }
   if (!response.ok) {
     const data = response.headers.get("content-type")?.includes("application/json") ? await response.json() : null
